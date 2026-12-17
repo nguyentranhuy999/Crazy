@@ -27,6 +27,14 @@
   #fire:enabled:hover { filter:brightness(1.12) }
   #fire:focus-visible { outline:2px solid white; outline-offset:7px }
   #fire:active { transform:translateX(-50%) scale(.96) }
+  /* Leave the final panorama open for orbiting and pinch-to-zoom. */
+  #city { pointer-events:auto; touch-action:none; cursor:grab }
+  #city:active { cursor:grabbing }
+  #city + #launch { pointer-events:none; background:none }
+  #city + #launch #fire {
+    pointer-events:auto; bottom:max(4vh,calc(env(safe-area-inset-bottom) + 14px));
+    font-size:clamp(13px,1vw,16px); width:9em; height:3.3em;
+  }
   #error { position:fixed; inset:40% 8% auto; text-align:center }
 </style>
 </head>
@@ -65,6 +73,12 @@
       canvas,descentTime,duration,prepareCityAudio,
       get shot(){return frame},
       setScale(scale){if(scale!==renderScale){renderScale=scale;resize()}},
+      aftermath(dt){
+        // Let the fires and smoke evolve without restarting any timed cues.
+        now+=dt;
+        elapsed+=dt;
+        draw();
+      },
       play(time){
         const first=phase!=='burst';
         phase=time>=duration?'done':'burst';
@@ -137,14 +151,27 @@ function projectFilm(ms){
       stopSound();
       state='done';
       launch.hidden=false;
+      previousMs=ms;
+      nextFrame=requestAnimationFrame(animateAftermath);
       return;
     }
   }
   nextFrame=requestAnimationFrame(projectFilm);
 }
 
+function animateAftermath(ms){
+  if(state!=='done'||document.hidden)return;
+  // A slower cadence saves power once the camera has come to rest.
+  if(ms-previousMs>=32){
+    cityFilm.aftermath(min(.1,(ms-previousMs)*.001));
+    previousMs=ms;
+  }
+  nextFrame=requestAnimationFrame(animateAftermath);
+}
+
 fire.onclick=()=>{
   if(state==='playing')return;
+  cancelAnimationFrame(nextFrame);
   launch.hidden=true;
   if(cityFilm.canvas.isConnected)cityFilm.canvas.replaceWith(canvas);
   elapsed=clockTime=0;
@@ -169,7 +196,7 @@ fire.onclick=()=>{
 };
 
 function pauseFilm(){
-  if(state!=='playing'||hiddenAt!==null)return;
+  if(state==='idle'||hiddenAt!==null)return;
   hiddenAt=performance.now();
   cancelAnimationFrame(nextFrame);
   if(audio?.state==='running')audio.suspend().catch(console.warn);
@@ -177,7 +204,13 @@ function pauseFilm(){
 function resumeFilm(){
   // WebKit can report "visible" without a preceding pause. Only adjust
   // the clock once per real pause, and keep a single animation loop.
-  if(state!=='playing'||document.hidden||hiddenAt===null)return;
+  if(state==='idle'||document.hidden||hiddenAt===null)return;
+  if(state==='done'){
+    hiddenAt=null;
+    previousMs=performance.now();
+    nextFrame=requestAnimationFrame(animateAftermath);
+    return;
+  }
   startedAt+=performance.now()-hiddenAt;
   hiddenAt=null;
   scene=null;
