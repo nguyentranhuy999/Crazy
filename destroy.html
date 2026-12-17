@@ -7,10 +7,8 @@
 <title>Skibidi • Nova City</title>
 <style>
   body { margin:0; height:100vh; overflow:hidden; background:#080c13; color:white; font-family:Arial,sans-serif }
-  #film, #valley { position:fixed; inset:0; width:100%; height:100%; border:0; pointer-events:none }
-  #valley { visibility:hidden }
-  body.city #valley { visibility:visible }
-  body.city #film { visibility:hidden }
+  #film, #city { position:fixed; inset:0; width:100%; height:100%; pointer-events:none }
+  #valley { display:none }
   #launch { z-index:1; position:fixed; inset:0; background:linear-gradient(0deg,#020510bb,transparent 31%),radial-gradient(ellipse,transparent 53%,#04091555) }
   #fire {
     position:absolute; bottom:max(8vh,calc(env(safe-area-inset-bottom) + 24px)); left:50%; transform:translateX(-50%);
@@ -41,18 +39,19 @@
   </button>
 </div>
 <p id="error" hidden>Không thể phát phim 3D. Hãy bật WebGL 2 và kiểm tra hai thư mục Rocket và City.</p>
-<!-- A separate script scope keeps the two WebGL scenes independent, including
-     when opening this file directly from disk. Neither player UI is loaded. -->
-<iframe id="valley" title="Thành phố Nova" tabindex="-1" inert srcdoc="<!doctype html>
-  <style>body{margin:0;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
-  <canvas id='city'></canvas>
+<!-- Keep City scripts isolated, but never put the iframe on screen. Its
+     canvas stays detached until the last shot from the rocket's nose. -->
+<iframe id="valley" hidden title="Thành phố Nova" tabindex="-1" inert srcdoc="<!doctype html>
   <script>
-    const $=id=>document.getElementById(id)||parent.document.getElementById(id);
+    const surface=parent.document.createElement('canvas');
+    surface.id='city';
+    surface.setAttribute('aria-label','Thành phố Nova');
+    const $=id=>id==='city'?surface:parent.document.getElementById(id);
     const fire=$('fire');
   </script>
   <script src='City/landscape.js'></script>
   <script src='City/shaders.js'></script>
-  <script src='City/city.js'></script>
+  <script src='City/city.js?v=2'></script>
   <script src='City/lake.js'></script>
   <script src='City/descent.js'></script>
   <script src='City/audio.js'></script>
@@ -63,7 +62,7 @@
     phase='paused';
     renderCity(0,true);
     window.sequence={
-      descentTime,duration,prepareCityAudio,
+      canvas,descentTime,duration,prepareCityAudio,
       get shot(){return frame},
       setScale(scale){if(scale!==renderScale){renderScale=scale;resize()}},
       play(time){
@@ -73,7 +72,7 @@
         if(phase==='done')stopAudio(.035);
       }
     };
-    window.addEventListener('resize',()=>{if(phase==='done')draw()});
+    parent.addEventListener('resize',()=>{if(phase==='done'&&canvas.isConnected)draw()});
   </script>"></iframe>
 <script src="City/landscape.js"></script>
 <script src="City/shaders.js"></script>
@@ -132,8 +131,8 @@ function projectFilm(ms){
     render();
   }else{
     const local=time-cutAt;
+    if(canvas.isConnected)canvas.replaceWith(cityFilm.canvas);
     cityFilm.play(local);
-    if(!document.body.classList.contains('city'))document.body.classList.add('city');
     if(local>=cityFilm.duration){
       stopSound();
       state='done';
@@ -147,7 +146,7 @@ function projectFilm(ms){
 fire.onclick=()=>{
   if(state==='playing')return;
   launch.hidden=true;
-  document.body.classList.remove('city');
+  if(cityFilm.canvas.isConnected)cityFilm.canvas.replaceWith(canvas);
   elapsed=clockTime=0;
   scene=null;
   quality=1;

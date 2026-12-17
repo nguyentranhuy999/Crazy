@@ -156,11 +156,15 @@ canvas.onwheel=e=>{
   if(phase==='paused'||phase==='done')draw();
 };
 let renderScale=1;
+// In the combined film the canvas belongs to the main window, while the
+// City scripts run in a hidden frame with no viewport of its own.
+const viewport=canvas.ownerDocument.defaultView;
 function resize(){
+  const {innerWidth,innerHeight,devicePixelRatio}=viewport;
   const scale=renderScale*min(devicePixelRatio,2,sqrt(1024000/(innerWidth*innerHeight)));
   canvas.width=max(1,round(innerWidth*scale));canvas.height=max(1,round(innerHeight*scale));
 }
-window.addEventListener('resize',resize);
+viewport.addEventListener('resize',resize);
 resize();
 let camera;
 // Sample the recoil in seconds so slow frames and replay use the same motion.
