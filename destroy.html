@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080c13">
+<title>Skibidi • Nova City</title>
+<style>
+  body { margin:0; height:100vh; overflow:hidden; background:#080c13; color:white; font-family:Arial,sans-serif }
+  #film, #valley { position:fixed; inset:0; width:100%; height:100%; border:0; pointer-events:none }
+  #valley { visibility:hidden }
+  body.city #valley { visibility:visible }
+  body.city #film { visibility:hidden }
+  #launch { z-index:1; position:fixed; inset:0; background:linear-gradient(0deg,#020510bb,transparent 31%),radial-gradient(ellipse,transparent 53%,#04091555) }
+  #fire {
+    position:absolute; bottom:max(8vh,calc(env(safe-area-inset-bottom) + 24px)); left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; justify-content:center; gap:.7em; box-sizing:border-box;
+    height:3.55em; width:10.2em; padding-left:1em; font:900 clamp(16px,1.4vw,22px) Arial,sans-serif;
+    letter-spacing:.21em; color:white; text-shadow:0 1px 4px #a5240a80;
+    background:linear-gradient(165deg,#ff8e39,#ff451a 70%,#ed330d); border:1px solid #ffb982; border-radius:5em;
+    box-shadow:inset 0 1px 2px #fff6,0 0 0 5px #ff5b243d,0 6px 36px #ff471855;
+    cursor:pointer; touch-action:manipulation; transition:filter .15s,transform .15s;
+  }
+  #fire svg { width:1.05em; fill:currentColor }
+  #fire:disabled { cursor:wait; color:#ffffffa6; background:#2b303a; border-color:#ffffff52; box-shadow:none }
+  #fire:disabled::before { content:""; position:absolute; inset:-6px; border-radius:inherit; border:2px solid #ffffff24; border-top-color:#ff7841; animation:loading .9s linear infinite }
+  @keyframes loading { to { transform:rotate(360deg) } }
+  @media(prefers-reduced-motion:reduce){ #fire:disabled::before { animation:none } }
+  #fire:enabled:hover { filter:brightness(1.12) }
+  #fire:focus-visible { outline:2px solid white; outline-offset:7px }
+  #fire:active { transform:translateX(-50%) scale(.96) }
+  #error { position:fixed; inset:40% 8% auto; text-align:center }
+</style>
+</head>
+<body>
+<canvas id="film" aria-label="Hành trình của tên lửa Skibidi từ hầm phóng đến thành phố Nova"></canvas>
+<div id="launch">
+  <button id="fire" type="button" disabled aria-busy="true">
+    <svg viewBox="0 0 24 28" aria-hidden="true"><path d="M13 0c2 8-6 9-6 15-2-1-2.9-3.6-2.6-6.6C-4 18 2 26 9.8 27.5 4.5 22.7 12 19 12 15c1.6 3.7 7.3 7.3 2.6 12.5C29 23.3 24 8 13 0Z"/></svg>
+    FIRE
+  </button>
+</div>
+<p id="error" hidden>Không thể phát phim 3D. Hãy bật WebGL 2 và kiểm tra hai thư mục Rocket và City.</p>
+<!-- A separate script scope keeps the two WebGL scenes independent, including
+     when opening this file directly from disk. Neither player UI is loaded. -->
+<iframe id="valley" title="Thành phố Nova" tabindex="-1" inert srcdoc="<!doctype html>
+  <style>body{margin:0;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+  <canvas id='city'></canvas>
+  <script>
+    const $=id=>document.getElementById(id)||parent.document.getElementById(id);
+    const fire=$('fire');
+  </script>
+  <script src='City/landscape.js'></script>
+  <script src='City/shaders.js'></script>
+  <script src='City/city.js'></script>
+  <script src='City/lake.js'></script>
+  <script src='City/descent.js'></script>
+  <script src='City/audio.js'></script>
+  <script src='City/effects.js'></script>
+  <script src='City/timeline.js'></script>
+  <script>
+    buildTimeline();
+    phase='paused';
+    renderCity(0,true);
+    window.sequence={
+      descentTime,duration,prepareCityAudio,
+      get shot(){return frame},
+      setScale(scale){if(scale!==renderScale){renderScale=scale;resize()}},
+      play(time){
+        const first=phase!=='burst';
+        phase=time>=duration?'done':'burst';
+        renderCity(time,first);
+        if(phase==='done')stopAudio(.035);
+      }
+    };
+    window.addEventListener('resize',()=>{if(phase==='done')draw()});
+  </script>"></iframe>
+<script src="City/landscape.js"></script>
+<script src="City/shaders.js"></script>
+<script src="Rocket/shaders.js"></script>
+<script src="Rocket/models.js"></script>
+<script src="Rocket/city-view.js"></script>
+<script src="Rocket/movie.js"></script>
+<script src="Rocket/audio.js"></script>
+<script>
+'use strict';
+const launch=$('launch'),fire=$('fire');
+let cityFilm,cutAt,startedAt,hiddenAt,nextFrame,audioStart;
+
+// Judge sustained missed frames, ignoring single hitches. Only restore
+// detail on cuts so the image doesn't sharpen and soften mid-shot.
+let scene,quality,previousMs,frameCost,frames,steady;
+function pace(ms,time){
+  const inCity=time>=cutAt;
+  const shot=inCity?'city'+cityFilm.shot:shotAt(time);
+  let next=quality;
+  if(shot!==scene){
+    if(steady>=4)next=min(1,quality+.2);
+    if(inCity&&typeof scene==='number')next=1;
+    scene=shot;
+    frameCost=frames=steady=0;
+  }else{
+    // Bound the contribution of a single stall, including canvas allocation.
+    frameCost+=min(34,ms-previousMs);
+    if(++frames===12){
+      const average=frameCost/frames;
+      if(average>21)next=max(.6,quality*clamp(Math.sqrt(16/average),.72,.85));
+      steady=average<18?steady+1:0;
+      frameCost=frames=0;
+    }
+  }
+  previousMs=ms;
+  if(next===quality)return;
+  quality=next;
+  if(inCity)cityFilm.setScale(next);
+  else{renderScale=next;resize()}
+}
+
+function projectFilm(ms){
+  if(state!=='playing'||document.hidden)return;
+  // Audio advances in discrete blocks. Animate on display timestamps and
+  // gently correct long-term drift instead of snapping to every audio block.
+  const time=max(0,(ms-startedAt)*.001);
+  if(audio&&audio.state==='running'){
+    const drift=(performance.now()-startedAt)*.001-(audio.currentTime-audioStart);
+    startedAt+=clamp(drift*25,-.5,.5);
+  }
+  pace(ms,time);
+  if(time<cutAt){
+    elapsed=clockTime=time;
+    render();
+  }else{
+    const local=time-cutAt;
+    cityFilm.play(local);
+    if(!document.body.classList.contains('city'))document.body.classList.add('city');
+    if(local>=cityFilm.duration){
+      stopSound();
+      state='done';
+      launch.hidden=false;
+      return;
+    }
+  }
+  nextFrame=requestAnimationFrame(projectFilm);
+}
+
+fire.onclick=()=>{
+  if(state==='playing')return;
+  launch.hidden=true;
+  document.body.classList.remove('city');
+  elapsed=clockTime=0;
+  scene=null;
+  quality=1;
+  steady=0;
+  if(renderScale!==1){renderScale=1;resize()}
+  cityFilm.setScale(1);
+  state='playing';
+  audioStart=soundtrack(cutAt);
+  startedAt=performance.now();
+  nextFrame=requestAnimationFrame(projectFilm);
+};
+
+document.addEventListener('visibilitychange',()=>{
+  if(state!=='playing')return;
+  if(document.hidden){
+    cancelAnimationFrame(nextFrame);
+    hiddenAt=performance.now();
+    if(audio)audio.suspend();
+  }else{
+    if(audio)audio.resume();
+    startedAt+=performance.now()-hiddenAt;
+    scene=null;
+    nextFrame=requestAnimationFrame(projectFilm);
+  }
+});
+window.addEventListener('resize',()=>{if(state==='idle')render()});
+window.addEventListener('load',()=>{
+  cityFilm=$('valley').contentWindow.sequence;
+  if(!cityFilm||!gl||!$('error').hidden){launch.hidden=true;$('error').hidden=false;return}
+  // Cut away from the nose just early enough to see the streak reach the tower.
+  cutAt=warmup+contact-cityFilm.descentTime;
+  render();
+  // Build the long procedural sound buffers once before the button is live.
+  prepareAudio();
+  if(audio){
+    cityFilm.prepareCityAudio(audio);
+    if(audio.state==='running')audio.suspend();
+  }
+  fire.disabled=false;
+  fire.removeAttribute('aria-busy');
+});
+</script>
+</body>
+</html>
