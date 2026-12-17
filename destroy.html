@@ -85,7 +85,8 @@
 <script>
 'use strict';
 const launch=$('launch'),fire=$('fire');
-let cityFilm,cutAt,startedAt,hiddenAt,nextFrame,audioStart;
+let cityFilm,cutAt,startedAt,nextFrame,audioStart;
+let hiddenAt=null;
 
 // Judge sustained missed frames, ignoring single hitches. Only restore
 // detail on cuts so the image doesn't sharpen and soften mid-shot.
@@ -121,9 +122,9 @@ function projectFilm(ms){
   // Audio advances in discrete blocks. Animate on display timestamps and
   // gently correct long-term drift instead of snapping to every audio block.
   const time=max(0,(ms-startedAt)*.001);
-  if(audio&&audio.state==='running'){
+  if(audio?.state==='running'&&Number.isFinite(audioStart)){
     const drift=(performance.now()-startedAt)*.001-(audio.currentTime-audioStart);
-    startedAt+=clamp(drift*25,-.5,.5);
+    if(Number.isFinite(drift))startedAt+=clamp(drift*25,-.5,.5);
   }
   pace(ms,time);
   if(time<cutAt){
@@ -154,24 +155,42 @@ fire.onclick=()=>{
   if(renderScale!==1){renderScale=1;resize()}
   cityFilm.setScale(1);
   state='playing';
-  audioStart=soundtrack(cutAt);
+  // Start the animation independently of Web Audio. A blocked audio session
+  // must not leave the first image frozen after FIRE disappears.
+  audioStart=null;
+  try{
+    audioStart=soundtrack(cutAt);
+  }catch(error){
+    console.warn('Không thể phát âm thanh tên lửa',error);
+  }
   startedAt=performance.now();
-  nextFrame=requestAnimationFrame(projectFilm);
+  hiddenAt=null;
+  if(document.hidden)pauseFilm();
+  else nextFrame=requestAnimationFrame(projectFilm);
 };
 
+function pauseFilm(){
+  if(state!=='playing'||hiddenAt!==null)return;
+  hiddenAt=performance.now();
+  cancelAnimationFrame(nextFrame);
+  if(audio?.state==='running')audio.suspend().catch(console.warn);
+}
+function resumeFilm(){
+  // WebKit can report "visible" without a preceding pause. Only adjust
+  // the clock once per real pause, and keep a single animation loop.
+  if(state!=='playing'||document.hidden||hiddenAt===null)return;
+  startedAt+=performance.now()-hiddenAt;
+  hiddenAt=null;
+  scene=null;
+  nextFrame=requestAnimationFrame(projectFilm);
+  if(audio)audio.resume().catch(console.warn);
+}
 document.addEventListener('visibilitychange',()=>{
-  if(state!=='playing')return;
-  if(document.hidden){
-    cancelAnimationFrame(nextFrame);
-    hiddenAt=performance.now();
-    if(audio)audio.suspend();
-  }else{
-    if(audio)audio.resume();
-    startedAt+=performance.now()-hiddenAt;
-    scene=null;
-    nextFrame=requestAnimationFrame(projectFilm);
-  }
+  if(document.hidden)pauseFilm();
+  else resumeFilm();
 });
+window.addEventListener('pagehide',pauseFilm);
+window.addEventListener('pageshow',resumeFilm);
 window.addEventListener('resize',()=>{if(state==='idle')render()});
 window.addEventListener('load',()=>{
   cityFilm=$('valley').contentWindow.sequence;
