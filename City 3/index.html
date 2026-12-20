@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#132134">
+<title>Frost City • Thành phố băng tuyết</title>
+<link rel="stylesheet" href="../City%201/style.css">
+<style>
+/* Keep the five chapter labels separate when the opening shot is short. */
+@media(min-width:761px) and (max-width:900px){
+  #chapters button span{display:none}
+  #chapters button::after{content:attr(data-number)}
+}
+@media(min-width:901px) and (max-width:1150px){#chapters button{font-size:11px}}
+@media(max-width:385px){#chapters button{min-width:22px}}
+</style>
+</head>
+<body>
+<main id="game">
+  <canvas id="city" aria-label="Frost City, thành phố băng tuyết 3D. Kéo để xoay, cuộn để thu phóng. Nhấn FIRE để xem Skibidi lao xuống trung tâm thành phố, sau đó xem vụ nổ từ khu phố xa và trên vịnh băng. Frame 4 nhìn từ bờ sông khi sóng xung kích vượt qua máy quay, tuyết đá đánh sập khung nhà và vùi kín máy. Frame 5 là toàn cảnh vụ nổ."></canvas>
+  <header>
+    <h1><svg viewBox="0 0 42 38" aria-hidden="true"><path fill="#ff5427" d="M0 35 9 3h8l-9 32zM25 35l9-32h8l-9 32z"/><path fill="white" d="M9 3h10l14 32H23z"/></svg>FROST<span>CITY</span></h1>
+    <nav aria-label="Điều khiển">
+      <button id="sound" title="Tắt âm thanh (M)" aria-label="Âm thanh" aria-pressed="true"></button>
+      <button id="reset" title="Dựng lại thành phố (R)" aria-label="Dựng lại thành phố"></button>
+      <button id="screen" title="Toàn màn hình (F)" aria-label="Toàn màn hình"></button>
+    </nav>
+  </header>
+  <section id="player" aria-label="Điều khiển phim">
+    <button id="fire" aria-label="FIRE" title="Kích hoạt (phím cách)">
+      <svg viewBox="0 0 24 28" class="flame" aria-hidden="true"><path fill="currentColor" d="M13 0c2 8-6 9-6 15-2-1-2.9-3.6-2.6-6.6C-4 18 2 26 9.8 27.5 4.5 22.7 12 19 12 15c1.6 3.7 7.3 7.3 2.6 12.5C29 23.3 24 8 13 0Z"/></svg>
+      <span id="label">FIRE</span>
+    </button>
+    <button id="toggle" hidden></button>
+    <div class="timeline">
+      <div class="readout">
+        <div id="hint">Kéo để xoay <b>·</b> Cuộn để thu phóng</div>
+        <div id="shot" aria-live="polite" hidden><strong id="frameNumber"></strong><span id="frameName"></span></div>
+        <div class="time"><output id="seconds" aria-live="off"></output> / <span id="duration"></span></div>
+      </div>
+      <div class="track">
+        <div class="rail"></div>
+        <div id="ticks"></div>
+        <input id="seek" type="range" min="0" step="any" value="0" aria-label="Tua phim">
+      </div>
+      <div id="chapters"></div>
+    </div>
+  </section>
+  <output id="status" role="status"></output>
+  <p id="error" hidden>Trình duyệt chưa bật WebGL 2. Hãy bật tăng tốc đồ họa để xem thành phố 3D.</p>
+</main>
+<script src="../City%201/ui.js"></script>
+<script src="../City%201/scenery.js"></script>
+<script src="impact.js"></script>
+<script src="avalanche.js"></script>
+<script src="rockfall.js"></script>
+<script src="crevasse.js"></script>
+<script src="ice.js"></script>
+<script src="winter.js"></script>
+<script src="christmas.js"></script>
+<script src="scene.js"></script>
+<script src="../City%201/landscape.js"></script>
+<script src="../City%201/shaders.js"></script>
+<script src="../City%201/city.js"></script>
+<script src="../City%201/lake.js"></script>
+<script src="../City%201/descent.js"></script>
+<script src="../City%201/audio.js"></script>
+<script src="../City%201/effects.js"></script>
+<script src="../City%201/traffic.js"></script>
+<script src="../City%201/timeline.js"></script>
+<script src="../City%201/retaliation.js" data-city="3"></script>
+<script src="../City%201/playback.js"></script>
+</body>
+</html>

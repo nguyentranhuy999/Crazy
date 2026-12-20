@@ -46,15 +46,16 @@ const flightAudioStart=6.92;
 function addShieldAudio(left,right,rate){
   // Air passing the hot shell excites a moving band of frequencies. The
   // close mount picks up fine, irregular thermal ticks across the stereo field.
-  let body=0,air=0,gust=0,low=0,band=0;
+  let body=0,air=0,gust=0,low=0,band=0,bass=0,sub=0;
   let tick=0,pan=0,phase=0,step=0;
-  for(let i=round((23.3-flightAudioStart)*rate);i<left.length;i++){
+  for(let i=round((reentryStart-flightAudioStart)*rate);i<left.length;i++){
     const t=flightAudioStart+i/rate;
     const mix=smooth((t-diveStart)/.3);
     if(mix===1)break;
     const heat=shieldHeat(t);
-    const close=smooth((t-27.94)/.22);
-    const entry=smooth((t-23.3)/.51);
+    const close=smooth((t-shieldCut+.06)/.22);
+    const entry=smooth((t-reentryStart)/.51);
+    const boost=reentryBurn(t);
     const sample=Math.random()*2-1;
     body+=.095*(sample-body);
     air+=.56*(sample-air);
@@ -74,8 +75,12 @@ function addShieldAudio(left,right,rate){
     phase+=step;
     const crack=tick*(sin(phase)+.44*sin(phase*1.63));
     tick*=.993;
-    const gain=entry*(.33+.26*heat+.34*close);
-    const centre=gain*Math.tanh(rush);
+    // Leave room under the higher shield hiss for the returning engine.
+    bass+=.036*(sample-bass);
+    sub+=.009*(bass-sub);
+    const motor=.34*boost*Math.tanh(6.2*(bass-sub)+1.1*(body-bass));
+    const gain=entry*(.33+.26*heat+.34*close)*(1-.24*boost);
+    const centre=gain*Math.tanh(rush)+motor;
     const side=gain*(.08+.10*heat)*(Math.random()*2-1);
     // Equal-power crossfade into the final dive keeps the wind continuous.
     const noseGain=Math.sqrt(mix),shellGain=Math.sqrt(1-mix);
@@ -102,7 +107,7 @@ function buildFlightAudio(context){
       air=on*(.19+.17*ramp(t,7.5,10.7)+.37*nose)*(1-thin);
       whistle=nose*(1-thin);
       pitch=270+270*ramp(t,10.7,11.86)-180*thin;
-    }else if(t<23.3){
+    }else if(t<reentryStart){
       motor=.56*ramp(t,secondIgnition,secondIgnition+.35)*(1-ramp(t,17.02,18.62));
     }else if(t<diveStart){
       continue;
@@ -122,7 +127,7 @@ function buildFlightAudio(context){
     wind+=.68*(sample-wind);
     gust+=.0012*(Math.random()*2-1-gust);
     phase+=tau*pitch*(1+gust*1.7)/rate;
-    const pulse=t<23.3?1+.2*sin(42*t+1.6*sin(8*t)+gust*5):1;
+    const pulse=t<reentryStart?1+.2*sin(42*t+1.6*sin(8*t)+gust*5):1;
     const rumble=5.7*pulse*(bass-sub)+1.51*(body-bass);
     const rush=1.68*(body-bass)+.76*(wind-body);
     const dry=(motor*rumble+air*rush)*clamp(1+gust*18,.52,1.54);
@@ -222,6 +227,8 @@ function soundtrack(cutAt=null){
   voice('sine',separation,1.1,.375,125,35,.023);
   voice('noise',secondIgnition,.76,.89,2450,210,.042);
   voice('sine',secondIgnition,1.04,.51,154,49,.055);
+  voice('noise',relight,.48,.56,1850,165,.08);
+  voice('sine',relight+.06,.72,.38,118,43,.064);
   for(const f of [110,164.81,220.4,329.6])voice('sine',12.3,13.7,.064,f,f*1.002,6.4);
   if(cutAt===null){
     voice('noise',contact,.52,.98,2710,81,.009);

@@ -1,20 +1,26 @@
 'use strict';
 // A polar grid centred on the blast. Its dense rows resolve the steep
 // face of the breaker independently of the coarse valley floor.
+const ocean=region?.ocean;
+const breaker=region?.breaker;
 const lakeGL=sharedGL+`
 uniform float crest;
+${breaker?.glsl||''}
 float bank(vec2 p){
-  return length((p+vec2(273.,27.))/vec2(145.,175.))*145.-145.
-    +9.*sin(.036*p.y+.02*p.x)+6.*cos(.055*p.x);
+  ${breaker?.bank||region?.bank||`return length((p+vec2(273.,27.))/vec2(145.,175.))*145.-145.
+    +9.*sin(.036*p.y+.02*p.x)+6.*cos(.055*p.x);`}
 }
 float brokenLip(float z){
   return 2.3*sin(z*.093+blast*1.8)+1.25*sin(z*.28-blast*2.2)
-    +3.8*(noise2(vec2(z*.37,blast*2.))-.5);
+    +3.8*(noise2(vec2(z*.37,blast*2.))-.5)${breaker?.lip||''};
 }
 float breakerHeight(vec2 p){
   float growth=smoothstep(144.,274.,crest);
   float lumps=2.8*sin(p.y*.16+blast)+5.*(noise2(vec2(p.y*.26,blast*2.))-.5);
-  return (4.+growth*(15.+lumps))*smoothstep(0.,26.,-bank(p));
+  ${breaker?.height||(ocean?`float offshore=smoothstep(330.,800.,crest);
+  float height=4.+growth*(29.+lumps*1.6-13.*offshore);
+  return height*smoothstep(0.,26.,-bank(p));`:
+  'return (4.+growth*(15.+lumps))*smoothstep(0.,26.,-bank(p));')}
 }
 `;
 const lakePass=program(lakeGL+`
@@ -23,9 +29,13 @@ out vec4 water;
 void main(){
   // Concentrate vertices near the camera as the lip fills the view.
   float u=float(gl_VertexID/2)/124.-1.;
-  float theta=-.088+u*(.235+.87*u*u);
   float row=float(gl_InstanceID)+float(gl_VertexID%2);
-  float r=96.+min(row,100.)*1.6+max(0.,row-100.)*.56;
+  ${ocean?`// Keep the mesh around the moving crest. Resolve the approach
+  // to the lighthouse more finely than the full ring in the wide shot.
+  float theta=streetShot>0.? .43+u*(.37+2.77159265*u*u):u*3.14159265;
+  float r=crest+(row-64.)*1.25;`:
+  `float theta=-.088+u*(.235+.87*u*u);
+  float r=96.+min(row,100.)*1.6+max(0.,row-100.)*${breaker?.spacing??(breaker?'1.83':'.56')};`}
   vec2 p=vec2(-cos(theta),sin(theta))*r;
   float d=r-crest-brokenLip(p.y);
   float slope=d/(d>0.?9.:24.);
@@ -36,6 +46,7 @@ void main(){
   float swell=lip*breakerHeight(p);
   float h=swell+wake*(1.6+1.3*sin(d*.39+p.y*.14)+chop)
     +pressure*(.82+chop)+.19+.24*chop;
+  ${breaker?.deform||''}
   pos=vec3(p.x,h,p.y);
   water=vec4(d,lip,pressure,swell);
   gl_Position=project(pos);
@@ -55,6 +66,7 @@ void main(){
   vec2 gradient=normalize(pos.xz)*slope;
   gradient.y-=slope*(brokenLip(pos.z+.5)-brokenLip(pos.z-.5));
   vec3 n=normalize(vec3(gradient.x,1.,gradient.y));
+  ${breaker?.normal||''}
   vec2 uv=vec2(pos.z*.34,pos.x*1.28+time*1.7);
   float chop=fbm(uv)-.5;
   float eddy=fbm(vec2(pos.z*.34,d*.37-blast*1.7)+chop*.86);
@@ -75,7 +87,13 @@ void main(){
   float foam=smoothstep(.73,1.13,curl+lace+water.z*.73+(eddy-.5)*1.5+(froth-.5)*.96);
   vec3 white=mix(vec3(.56,.77,.79),vec3(1.,.965,.87),lit*.51+froth*.53);
   col=mix(col,white,foam);
-  color=vec4(col,smoothstep(.25,7.,-shore));
+  float alpha=smoothstep(.25,7.,-shore);
+  ${breaker?.wash||''}
+  ${ocean?`alpha*=smoothstep(-66.,-36.,d)*(1.-smoothstep(13.,38.,d));
+  float cap=smoothstep(.5,.97,lip+.44*(froth-.5));
+  col=mix(col,white,cap*.76);
+  col+=vec3(.02,.19,.21)*lip*(1.-foam);`:''}
+  color=vec4(col,alpha);
 }`);
 
 // Spray follows the same ragged crest, rising and blowing toward the lens.
@@ -86,7 +104,7 @@ void main(){
   float id=float(gl_InstanceID);
   seed=hash(vec2(id,1.));
   float age=fract(seed+blast*(1.35+hash(vec2(id,2.))));
-  float theta=(hash(vec2(id,3.))-.5)*1.94;
+  float theta=(hash(vec2(id,3.))-.5)*${ocean?'6.2831853':'1.94'};
   vec2 radial=vec2(-cos(theta),sin(theta));
   float r=crest+brokenLip(radial.y*crest);
   vec2 p=radial*r;
@@ -98,6 +116,7 @@ void main(){
   uv=vec2(j==1||j==2||j==4?1.:-1.,j==2||j==4||j==5?1.:-1.);
   opacity=smoothstep(0.,4.,h)*sin(age*3.14159)*.62;
   vec3 center=vec3(p.x,y,p.y);
+  ${region?.runup||''}
   gl_Position=project(center+size*(.48+age)*(right*uv.x+up*uv.y*1.22));
 }`,lakeGL+`
 in vec2 uv;
@@ -123,25 +142,32 @@ void main(){
   float edge=plunge*3.-1.15-uv.y+.92*(foam-.5)+.51*(bubbles-.5);
   vec3 col=mix(vec3(.035,.22,.29),vec3(.93,.985,1.),smoothstep(.16,.73,foam+.36*(bubbles-.5)+.36-.63*plunge));
   color=vec4(col,smoothstep(-.18,.27,edge));
+  ${region?.underwater||''}
 }`);
 
 function drawLake(){
   // The pressure front reaches the near-city shore first. Water travels
   // more slowly, so the crest arrives after the pressure wave has passed.
   const t=(elapsed-lakeStart)/(crestTime-lakeStart);
-  const crest=105+(hypot(lakeEye[0],lakeEye[2])-105)*t;
+  const crest=region?.crestRadius?region.crestRadius():105+(hypot(lakeEye[0],lakeEye[2])-105)*t;
+  const second=lakePass.loc.secondRadius?region.secondaryWave()?.radius??0:0;
   copyScene();
   gl.bindVertexArray(null);
   gl.depthMask(true);
   use(lakePass);
   gl.uniform1i(lakePass.loc.sceneCopy,3);
   gl.uniform1f(lakePass.loc.crest,crest);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,498,210);
+  if(lakePass.loc.secondRadius)gl.uniform1f(lakePass.loc.secondRadius,second);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,498,breaker?.rows??(ocean?104:210));
   gl.depthMask(false);
   use(sprayPass);
   gl.uniform1f(sprayPass.loc.crest,crest);
-  gl.drawArraysInstanced(gl.TRIANGLES,0,6,680);
-  const plunge=clamp((elapsed-crestTime+.31)/.35);
+  if(sprayPass.loc.secondRadius)gl.uniform1f(sprayPass.loc.secondRadius,second);
+  const islandSpray=APPROACH&&frame>=APPROACH&&crest>490&&crest<790;
+  const sprays=ocean?(islandSpray?2560:elapsed<lakeEnd+.51?1980:1400):breaker?1250:680;
+  gl.drawArraysInstanced(gl.TRIANGLES,0,6,sprays);
+  if(frame!==LAKE||region?.aerial)return;
+  const plunge=region?.plunge?region.plunge():clamp((elapsed-crestTime+.31)/.35);
   if(plunge>0){
     gl.disable(gl.DEPTH_TEST);
     use(splashPass);

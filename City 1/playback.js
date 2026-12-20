@@ -15,6 +15,10 @@ soundButton.onclick=()=>{
 
 function setupTimeline(){
   buildTimeline();
+  retaliation.start=Infinity;
+  layoutTimeline();
+}
+function layoutTimeline(){
   seek.max=duration;
   $('duration').textContent=stamp(duration);
   chapters.forEach(({at},i)=>{
@@ -23,9 +27,10 @@ function setupTimeline(){
 }
 
 function updateReadout(){
+  retaliation.button.hidden=!retaliation.available;
   $('seconds').textContent=stamp(playhead);
   seek.value=playhead;
-  seek.setAttribute('aria-valuetext',shotNames[frame]+', '+playhead.toFixed(1)+' giây');
+  seek.setAttribute('aria-valuetext',(retaliation.active?'Retaliation':shotNames[frame])+', '+playhead.toFixed(1)+' giây');
   game.style.setProperty('--played',100*playhead/duration+'%');
 }
 
@@ -33,6 +38,7 @@ function setState(next){
   phase=game.dataset.stage=next;
   const idle=next==='idle',playing=next==='burst',done=next==='done';
   fire.hidden=!idle;
+  retaliation.button.hidden=!retaliation.available;
   toggle.hidden=idle;
   $('hint').hidden=!idle;
   $('shot').hidden=idle;
@@ -47,8 +53,8 @@ function setState(next){
 
 function showTime(time,seeked=false){
   if(renderCity(time,seeked)){
-    $('frameNumber').textContent='Frame '+frame;
-    $('frameName').textContent=shotNames[frame];
+    $('frameNumber').textContent=retaliation.active?'':'Frame '+frame;
+    $('frameName').textContent=retaliation.active?'Retaliation':shotNames[frame];
     buttons.forEach((button,i)=>{
       button.setAttribute('aria-current',String(frame===i+1));
       ticks[i].classList.toggle('reached',i<frame);
@@ -70,6 +76,11 @@ function pause(){
 }
 function activate(){
   if(phase==='burst')return pause();
+  if(phase==='done'&&Number.isFinite(retaliation.start)){
+    duration=retaliation.start;
+    retaliation.start=Infinity;
+    layoutTimeline();
+  }
   if(phase!=='paused')return goTo(0,true);
   setState('burst');
   syncAudio();
@@ -91,10 +102,10 @@ function reset(){
   draw();
 }
 
-for(let i=FIRE;i<=PANORAMA;i++){
+for(let i=FIRE;i<=Object.keys(shotNames).length;i++){
   const button=document.createElement('button'),tick=document.createElement('i');
   const label=document.createElement('span');
-  label.textContent=shotNames[i];
+  label.textContent=region?.chapterLabels?.[i]||shotNames[i];
   button.appendChild(label);
   button.dataset.number='0'+i;
   button.title='Frame '+i+' · '+shotNames[i];
@@ -106,6 +117,14 @@ for(let i=FIRE;i<=PANORAMA;i++){
   ticks.push(tick);
 }
 fire.onclick=toggle.onclick=activate;
+retaliation.button.onclick=()=>{
+  if(!retaliation.available)return;
+  retaliation.prepare();
+  retaliation.start=min(duration,retaliation.start);
+  duration=retaliation.start+retaliation.seconds;
+  layoutTimeline();
+  goTo(retaliation.start,true);
+};
 $('reset').onclick=reset;
 // Keep the orbit and pinch gestures separate from playback taps.
 let tap=null;
@@ -135,6 +154,7 @@ seek.onlostpointercapture=seek.onpointerup=seek.onpointercancel=()=>{
 };
 window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.target===retaliation.button&&e.code==='Space')return;
   if(e.code==='ArrowLeft'||e.code==='ArrowRight'){
     e.preventDefault();
     goTo(playhead+(e.code==='ArrowLeft'?-2:2),phase==='burst');
@@ -149,7 +169,21 @@ window.addEventListener('keydown',e=>{
   }
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
-window.addEventListener('resize',()=>{if(phase==='paused'||phase==='done')draw()});
+window.addEventListener('resize',()=>{
+  // Recompute the aircraft exit when the phone is rotated mid-film.
+  if(region?.approach?.exitTime&&phase!=='done'&&!Number.isFinite(retaliation.start)){
+    const shot=chapters[PANORAMA-1],seconds=region.wide.shotSeconds;
+    if(shot.seconds!==seconds){
+      shot.seconds=seconds;
+      duration=shot.at+seconds;
+      layoutTimeline();
+      if(playhead>=duration)return goTo(duration,false);
+      updateReadout();
+      if(frame===PANORAMA)syncAudio();
+    }
+  }
+  if(phase==='paused'||phase==='done')draw();
+});
 let last=0;
 function tick(ms){
   if(phase==='burst'){

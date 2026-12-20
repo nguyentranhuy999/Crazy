@@ -9,6 +9,15 @@ const smooth=x=>clamp(x)**2*(3-2*clamp(x));
 let elapsed=0,clockTime=0,state='idle';
 // Keep the ignition cues anchored to playback and later shots to flight time.
 const warmup=3, separation=15.2, secondIgnition=16.4;
+const reentryStart=23.3, relight=reentryStart+.8, shieldCut=28;
+const reentryBurn=t=>smooth((t-relight)/.08)*(.23+.77*smooth((t-relight-.08)/.48))*
+  (1-smooth((t-shieldCut)/.26));
+// Integrate the speed ramp so seeking lands on the same clouds and sparks.
+function reentryTravel(t){
+  const age=max(0,t-relight-.08);
+  const ramp=min(age,1.6);
+  return t+ramp*(2*age-ramp)*.55;
+}
 const diveStart=30.8, diveSpeed=1.75, diveSpan=2.68;
 const contact=diveStart+diveSpan/diveSpeed;
 const duration=Math.ceil(warmup+contact+.52);
@@ -27,7 +36,7 @@ const liftHeight=time=>{
 };
 const chapters=[
   [0,'Khởi động'],[groundCut,'Rời bệ'],[7,'Nhìn xuống'],[10.7,'Hướng trời'],
-  [14,'Tách tầng'],[18.5,'Quỹ đạo'],[23.3,'Tái nhập'],[28,'Nón nhiệt'],[diveStart,'Lao xuống']
+  [14,'Tách tầng'],[18.5,'Quỹ đạo'],[reentryStart,'Tái nhập'],[shieldCut,'Nón nhiệt'],[diveStart,'Lao xuống']
 ].map(([time,name])=>[time===0?0:time+warmup,name]);
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function fail(reason){
@@ -166,15 +175,10 @@ paintMark();
 texture(4);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-let copyWidth=0,copyHeight=0;
 function drawPressure(t,right,up,front,focal,aspect){
   // Reuse Nova City's curved refraction pass on the complete engine shot.
   gl.activeTexture(gl.TEXTURE4);
-  if(copyWidth!==canvas.width||copyHeight!==canvas.height){
-    copyWidth=canvas.width;copyHeight=canvas.height;
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,copyWidth,copyHeight,0,gl.RGB,gl.UNSIGNED_BYTE,null);
-  }
-  gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,copyWidth,copyHeight);
+  gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,canvas.width,canvas.height);
   gl.activeTexture(gl.TEXTURE0);
   const {program,u}=pressure;
   gl.useProgram(program);
@@ -212,10 +216,15 @@ for(const [name,data] of Object.entries(shapes))models[name]=mesh(data,[3,3,1,2]
 const drawCityView=makeCityView();
 const particles=new Float32Array(9*850),sprites=mesh(particles,[3,3,3],true);
 let renderScale=1;
+const pixelBudget=Number(canvas.dataset.pixelBudget)||1440000;
 function resize(){
-  const scale=renderScale*min(devicePixelRatio,2,Math.sqrt(1440000/(innerWidth*innerHeight)));
+  const scale=renderScale*min(devicePixelRatio,2,Math.sqrt(pixelBudget/(innerWidth*innerHeight)));
   canvas.width=max(1,round(innerWidth*scale));canvas.height=max(1,round(innerHeight*scale));
   gl.viewport(0,0,canvas.width,canvas.height);
+  // Reserve the refraction texture before ignition.
+  gl.activeTexture(gl.TEXTURE4);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,canvas.width,canvas.height,0,gl.RGB,gl.UNSIGNED_BYTE,null);
+  gl.activeTexture(gl.TEXTURE0);
 }
 window.addEventListener('resize',resize);
 resize();
@@ -231,7 +240,9 @@ function render(){
   const drop=liftHeight(t);
   const space=shot===5||shot===6?1:0;
   const turn=ease(19.18,22.94);
-  const fall=ease(23.3,28);
+  const boost=shot===7?reentryBurn(t):0;
+  const travel=shot===7?reentryTravel(t):t;
+  const fall=clamp((travel-reentryStart)/(reentryTravel(shieldCut)-reentryStart));
   const hot=shieldHeat(t);
   const flare=ease(contact-.07,contact);
   const fadeOut=ease(contact+.06,contact+.49);
@@ -243,7 +254,8 @@ function render(){
   const altitude=shot>=8?.12+remaining*(110+remaining*(14+.72*remaining))+(shot===8?3.61:0):drop-3.9;
   const split=max(0,t-separation);
   const mounted=shot===3?.0065+.002*sin(t*4.1):shot===4?.012+.016*exp(-4*Math.abs(t-11.86)):
-    shot===6?.002+.007*sin(turn*PI)**2:shot===8?.011:shot===9?.004+.012*(1-smooth(remaining/1.18)):0;
+    shot===6?.002+.007*sin(turn*PI)**2:shot===7?boost*(.004+.024*exp(-7*abs(t-relight-.14))):
+    shot===8?.011:shot===9?.004+.012*(1-smooth(remaining/1.18)):0;
   const vibration=reducedMotion.matches?0:shot===2?.006*(1-ease(groundCut,groundCut+.78)):
     .017*exp(-Math.abs(t-separation)*8)+.006*hot+mounted;
   const shift=[vibration*(sin(t*63)+.46*sin(t*37)),vibration*(cos(t*53)+.4*sin(t*29))];
@@ -302,10 +314,10 @@ function render(){
       focal=min(2.22,aspect*2.04);
       break;
     case 7:
-      camera=[0,5.4,19+2*fall];
+      camera=[0,3.6,20+2*fall];
       bank=PI/2+.17+.23*fall;
-      focal=min(2.35,aspect*2.46);
-      shift[0]+=(fall-.5)*(.44-.36*narrow);
+      focal=min(2.35,aspect*2.08);
+      shift[0]+=(fall-.5)*(.44-.36*narrow)+.05*narrow;
       shift[1]+=.11-.24*fall;
       break;
     case 9:
@@ -325,7 +337,7 @@ function render(){
     if(u.camera)gl.uniform3fv(u.camera,camera);
     if(u.shift)gl.uniform2fv(u.shift,shift);
     if(u.axes)gl.uniformMatrix3fv(u.axes,false,axes);
-    for(const [name,value] of Object.entries({shot,focal,t,clockTime,space,turn,fall,hot,glow,flare,fadeOut,altitude})){
+    for(const [name,value] of Object.entries({shot,focal,t,clockTime,space,turn,fall,travel,boost,hot,glow,flare,fadeOut,altitude})){
       if(u[name])gl.uniform1f(u[name],value);
     }
   }
@@ -334,11 +346,16 @@ function render(){
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   }
-  gl.disable(gl.DEPTH_TEST);
-  gl.bindVertexArray(null);
-  use(sky);
-  gl.drawArrays(gl.TRIANGLES,0,3);
-  gl.disable(gl.BLEND);
+  function background(){
+    gl.bindVertexArray(null);
+    use(sky);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  if(shot>2){
+    gl.disable(gl.DEPTH_TEST);
+    background();
+    gl.disable(gl.BLEND);
+  }
   gl.enable(gl.DEPTH_TEST);
   gl.clear(gl.DEPTH_BUFFER_BIT);
   function geometry(pass){
@@ -352,13 +369,22 @@ function render(){
       gl.drawArrays(gl.TRIANGLES,0,models[name].count);
     }
     if(shot===2)draw('apron',[0,-drop,0],0,0);
-    if(shot<=3&&drop<620)draw('pad',[0,-drop,0],0,0);
+    if(shot>=2&&shot<=3&&drop<620)draw('pad',[0,-drop,0],0,0);
     if(shot!==9)draw('upper',[0,0,0],0,0);
     if(shot<=5&&shot!==4){
       draw('lower',[-split*.83,-split*(1.97+split*.97),-split*1.38],-.27*split,.78*split);
     }
+    if(shot===1)draw('pad',[0,-drop,0],0,0);
   }
   geometry(solid);
+  if(shot<=2){
+    // Shade the sky only through gaps around the rocket and the silo.
+    gl.depthRange(1,1);
+    gl.depthFunc(gl.LEQUAL);
+    background();
+    gl.depthFunc(gl.LESS);
+    gl.depthRange(0,1);
+  }
   const layers=[];
   function puff(pos,width,height,angle,type,key,alpha){
     if(alpha>.001&&width>0&&height>0)layers.push([...pos,width,height,angle,type,key,clamp(alpha)]);
@@ -482,6 +508,14 @@ function render(){
       }
     }
   }
+  if(boost>0){
+    // The jet is in vehicle space, anchored at the upper stage's aft lip.
+    const halfLength=(.48+3.36*boost)*(1+.035*sin(t*47)+.022*sin(t*79));
+    const flash=exp(-10*abs(t-relight-.1));
+    puff([0,-.33-halfLength,0],.76+.47*boost,halfLength,0,8,.37,.94);
+    puff([0,-.51,.1],.77,.73,bank,7,1,boost+.72*flash);
+    puff([0,-.74,.2],1.85,2.36,bank,2,1,.5*boost+.64*flash);
+  }
   if((shot===7||shot===8)&&hot>0){
     // Draw the translucent 3D bow around the nose, depth-tested against the hull.
     use(plasma);
@@ -493,20 +527,20 @@ function render(){
     gl.drawArrays(gl.TRIANGLES,0,models.bow.count);
     gl.disable(gl.BLEND);gl.depthMask(true);
     if(shot===7)for(let i=0;i<168;i++){
-      const a=i*2.4,age=(i+((t*33)%1))/168;
+      const a=i*2.4,age=(i+((travel*33)%1))/168;
       const r=.13+Math.sqrt(age)*1.6;
       const size=.63+1.84*age;
       puff([r*cos(a),11.12-age*15,r*sin(a)],size,size*1.92,bank,7,0,hot*(.47-.29*age));
     }
     for(let i=0;i<180;i++){
-      const a=rand(0,2*PI),age=(random()+t*rand(.58,1.3))%1;
+      const a=rand(0,2*PI),age=(random()+travel*rand(.58,1.3))%1;
       const r=.09+Math.sqrt(age)*rand(1.44,4.7);
       if(shot===8){
         const delta=[r*cos(a),11-age*10-camera[1],r*sin(a)-camera[2]];
         const dot=v=>v.reduce((q,x,k)=>q+x*delta[k],0);
         const angle=Math.atan2(dot(right),dot(up));
         if(dot(D)>.35)puff([r*cos(a),11-age*10,r*sin(a)],.007,.068+.17*age,angle,4,random(),hot*(1-age));
-      }else puff([r*cos(a),11-age*24,r*sin(a)],.024,.12+.81*age,bank,4,random(),hot*(1-age));
+      }else puff([r*cos(a),11-age*24,r*sin(a)],.024,.12+(.81+.58*boost)*age,bank,4,random(),hot*(1-age));
     }
   }
   const depth=p=>axes[6]*p[0]+axes[7]*p[1]+axes[8]*p[2];

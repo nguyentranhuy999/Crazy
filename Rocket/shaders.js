@@ -5,7 +5,7 @@ uniform vec2 resolution,shift;
 uniform vec3 camera;
 uniform mat3 axes;
 uniform float altitude,shot;
-uniform float focal,t,clockTime,space,turn,fall,glow,flare,hot;
+uniform float focal,t,clockTime,space,turn,fall,travel,boost,glow,flare,hot;
 uniform sampler2D grain;
 float sat(float x){return clamp(x,0.,1.);}
 float sq(float x){return x*x;}
@@ -198,11 +198,11 @@ vec3 atmosphere(vec2 p){
   sky=mix(sky,vec3(.036,.16,.35),smoothstep(.59,1.39,y));
   vec2 sun=p-vec2(-.92,.46+.38*fall);
   sky+=vec3(1.,.67,.36)*(.09/(.089+length(sun))+.41*exp(-length(sun)*8.));
-  vec2 cloud=vec2(.77*p.x+t*.44,4.3*y);
+  vec2 cloud=vec2(.77*p.x+travel*.44,4.3*y);
   float thin=fbm(cloud+fbm(cloud*1.7));
   sky=mix(sky,vec3(.98,.95,.9),smoothstep(.48,.78,thin)*.34);
   float depth=max(0.,-y);
-  vec2 map=vec2(p.x/(.33+depth),-3.8*log(.21+depth))+vec2(t*1.35,-t*.39);
+  vec2 map=vec2(p.x/(.33+depth),-3.8*log(.21+depth))+vec2(travel*1.35,-travel*.39);
   float a=fbm(map+fbm(map*.7));
   float b=fbm(3.4*map+2.8*a);
   float c=fbm(11.*map+2.*b);
@@ -211,7 +211,7 @@ vec3 atmosphere(vec2 p){
   deck=mix(deck,vec3(1.,.974,.913),smoothstep(.49,.68,billow));
   deck+=.21*(c-.5);
   sky=mix(sky,deck,smoothstep(.0,.48,depth));
-  float streaks=fbm(vec2(p.x*1.6+t*5.7,(p.y+.28*p.x)*12.-t*1.7));
+  float streaks=fbm(vec2(p.x*1.6+travel*5.7,(p.y+.28*p.x)*12.-travel*1.7));
   return mix(sky,vec3(.93,.966,1.),smoothstep(.52,.83,streaks)*(.09+.3*fall));
 }
 // View the cloud deck along the actual camera rays. The nearer wisps
@@ -400,6 +400,7 @@ void main(){
       c=mix(throat,fire*(.9+.24*turbulence),smoothstep(.02,.68,glow));
     }
     c+=hot*vec3(1.,.265,.041)*(.11+.43*edge+.79*smoothstep(8.3,11.,L.y));
+    if(shot==7.)c+=boost*vec3(.29,.62,1.)*exp(-2.1*abs(L.y+.33))*(.61+.48*edge);
     c*=1.-ink*.34;
   }else{
     float h=fract((L.y-10.56)/3.48);

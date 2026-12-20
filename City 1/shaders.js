@@ -6,7 +6,7 @@ uniform vec3 eye, right, up, front;
 uniform vec2 lens;
 uniform float time, blast, frontRadius, streetShot;
 uniform sampler2D grain;
-const vec3 sun=vec3(.149,.081,-.986);
+const vec3 sun=${region?.sun||'vec3(.149,.081,-.986)'};
 const vec3 blue=vec3(.12,.235,.34);
 const vec3 gold=vec3(1.,.62,.26);
 const vec3 lightDir=vec3(.452,.565,-.69);
@@ -28,16 +28,19 @@ float fbm(vec2 p){
   return noise2(p)*.51+noise2(p*2.07)*.26+noise2(p*4.23)*.14+noise2(p*8.7)*.09;
 }
 vec3 haze(vec3 d){
-  float warm=pow(max(0.,dot(d,sun)),5.);
-  return mix(vec3(.53,.68,.78),vec3(1.,.73,.48),warm);
+  ${region?.haze||`float warm=pow(max(0.,dot(d,sun)),5.);
+  return mix(vec3(.53,.68,.78),vec3(1.,.73,.48),warm);`}
 }
 // Same fire travel distance used to time the collapse of each block.
+${region?.shockScale?`
+float firePath(vec2 p){return length(p);}
+float waveRadius(){return frontRadius;}`:`
 float firePath(vec2 p){
   float r=length(p);
   float outer=clamp(4.*((r-p.x)/max(1.,r)-.06),0.,1.);
   return r+outer*clamp((r-116.)*2.3,0.,344.);
 }
-float waveRadius(){return max(0.,blast-.16)*128.;}
+float waveRadius(){return max(0.,blast-${groundFront.delay})*${groundFront.speed.toFixed(1)};}`}
 float flashAt(vec3 p){
   float d=abs(firePath(p.xz)-waveRadius());
   return blast<0.?0.:exp(-.018*d)*exp(-p.y*.008)*(1.-smoothstep(6.48,7.38,blast));
@@ -71,14 +74,16 @@ void main(){
   sky+=glow*vec3(.73,.40,.10)+exp(-dist*18.)*vec3(1.,.84,.52);
   sky+=1.-smoothstep(.022,.024,dist);
   // Ridgelines are defined on the direction sphere, so they wrap at any yaw.
-  for(int i=0;i<3;i++){
+  ${region?'':`for(int i=0;i<3;i++){
     float n=fbm(d.xz*vec2(14.,12.)+float(i)*30.);
     float ridge=(.016+max(0.,n-.29)*.096-float(i)*.013);
     if(d.y<ridge){
       sky=mix(haze(d),vec3(.25,.35,.51),.12+.12*float(i))+glow*vec3(.47,.21,.04);
     }
   }
-  sky=mix(haze(d)+glow*vec3(.32,.18,.045),sky,smoothstep(-.04,.039,d.y));
+  sky=mix(haze(d)+glow*vec3(.32,.18,.045),sky,smoothstep(-.04,.039,d.y));`}
+  ${region?`${region.sky}
+  sky=mix(haze(d)+glow*vec3(.32,.18,.045),sky,smoothstep(.0,.072,h));`:''}
   sky*=1.-.38*smoothstep(1.,4.9,blast);
   color=vec4(finish(sky),1.);
 }`;
@@ -98,6 +103,11 @@ out vec2 uv;
 flat out vec3 mat;
 flat out float age;
 uniform bool shadowPass;
+uniform vec2 frameSway[${avenue.columns*avenue.rows}];
+${region?.finale?'uniform float finaleTime;':''}
+${region?.ocean?'uniform float waterRadius;':''}
+${region?.vehicleUniforms||''}
+${region?.terrainUniforms||''}
 void main(){
   P=pos; N=normal; uv=tex; mat=meta;
   age=blast-building.z;
@@ -105,7 +115,53 @@ void main(){
     float a=time*.57+building.x;
     P.xy=building.xy+mat2(cos(a),sin(a),-sin(a),cos(a))*(P.xy-building.xy);
   }
-  if(age>0.&&section.w>0.){
+  ${region?.vertex||''}
+  if(meta.x==26.){
+    // The wide shot's columns are inside the original walls until the
+    // shell fails. Keep their height and use age to light the scorched bays.
+    mat.z=smoothstep(.21,.88,age);
+    age=0.;
+  }else if(section.w==2.){
+    // Darken the standing frame without turning it into glowing rubble.
+    age=0.;
+    float soot=smoothstep(0.,.59,blast-building.z);
+    mat.z*=1.-soot*.39;
+  }else if(section.w>2.){
+    // Sample the same trajectory for the surface and its shadow on seek.
+    vec3 pivot=section.xyz;
+    float impulse=section.w-2.;
+    float seed=hash(pivot.xz+pivot.y*vec2(.12,.73));
+    float scatter=hash(pivot.zy+vec2(13.7,pivot.x));
+    float release=age;
+    // Small separations start at the joints before the wall lets go.
+    float crack=smoothstep(-.092,0.,release);
+    P=mix(pos,pivot,crack*(.012+.022*scatter));
+    if(release>0.){
+      float speed=impulse*(.65+.55*seed);
+      float rise=(scatter*35.-10.)*speed;
+      float ground=.36+seed*.84;
+      float fall=(rise+sqrt(rise*rise+244.*max(0.,pivot.y-ground)))/122.;
+      float t=min(release,fall);
+      float after=max(0.,release-fall);
+      float travel=(1.-exp(-1.38*t))*.725+.049*(1.-exp(-after*8.));
+      float angle=(seed-.47)*travel*(5.+18.*speed);
+      float spin=(scatter-.5)*travel*(6.+16.*speed);
+      mat2 tilt=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      mat2 turn=mat2(cos(spin),sin(spin),-sin(spin),cos(spin));
+      vec3 local=P-pivot;
+      local.xy=tilt*local.xy;
+      local.yz=turn*local.yz;
+      N.xy=tilt*N.xy;
+      N.yz=turn*N.yz;
+      pivot.xz+=travel*speed*(normalize(building.xy)*87.+vec2(0.,(scatter-.5)*72.));
+      pivot.y+=t*(rise-61.*t)+after*exp(-after*12.)*20.*speed;
+      // Limit the screen coverage of debris that passes the near plane.
+      local*=mix(1.,smoothstep(.4,10.,distance(eye,pivot)),smoothstep(0.,.11,release));
+      P=local+pivot;
+      P.y=max(.12,P.y-local.y*.58*smoothstep(0.,.28,after));
+    }
+    age=max(0.,release-.13);
+  }else if(age>0.&&section.w>0.){
     vec3 pivot=section.xyz;
     float seed=hash(pivot.xz+vec2(pivot.y,pivot.y*.23));
     float speed=section.w*(.71+.41*seed);
@@ -135,6 +191,16 @@ void main(){
     P.y*=1.-a*(.975-.13*hash(building.xy));
     P.y+=a*(hash(floor(P.xz*.52))*3.1);
   }
+  if(section.w>=2.&&streetShot==1.){
+    // Shear the entire connected structure together about the footings.
+    // Released panels stop following it as they enter free flight.
+    ivec2 lot=ivec2(round((building.xy-vec2(${avenue.x}.,${avenue.z}.))/${avenue.step}.));
+    vec2 slope=frameSway[lot.x+${avenue.columns}*lot.y];
+    if(section.w>2.)slope*=1.-smoothstep(0.,.13,blast-building.z);
+    P.xz+=slope*max(0.,pos.y-.51);
+    N=normalize(vec3(N.x,N.y-dot(N.xz,slope),N.z));
+  }
+  ${region?.groundDisplacement||''}
   gl_Position=shadowPass?lightSpace(P):project(P);
 }`;
 const cityFragment=sharedGL+`
@@ -143,6 +209,7 @@ in vec2 uv;
 flat in vec3 mat;
 flat in float age;
 uniform highp sampler2DShadow shadowTex;
+${region?.ocean?'uniform float waterRadius;':''}
 out vec4 color;
 float visibility(){
   vec3 q=lightSpace(P).xyz*.5+.5;
@@ -193,16 +260,16 @@ vec3 facade(vec3 viewDir,float lit){
 }
 // Signed distance to the banks. Keep the same curves as shore() for placement.
 float shore(vec2 p){
-  float center=174.-108.*sin(.0086*p.y)+.035*p.y+32.*sin(.003*p.y);
+  ${region?.bank||`float center=174.-108.*sin(.0086*p.y)+.035*p.y+32.*sin(.003*p.y);
   float channel=abs(p.x-center)-(37.+6.*sin(.012*p.y)+4.*sin(.025*p.y));
   float lake=length((p+vec2(273.,27.))/vec2(145.,175.))*145.-145.;
   lake+=9.*sin(.036*p.y+.02*p.x)+6.*cos(.055*p.x);
-  return min(lake,channel);
+  return min(lake,channel);`}
 }
 vec3 valley(vec3 dir,float lit){
   vec2 p=P.xz;
   float bank=shore(p)+2.4*(fbm(p*.15)-.5);
-  if(bank<0.){
+  ${region?.terrain||`if(bank<0.){
     vec2 wind=p*vec2(.033,.25);
     float r=noise2(wind+time*.28)+.36*noise2(p*.56-time*.4)-.68;
     vec3 refl=reflect(dir,normalize(vec3(.085*r,1.,.245*r)));
@@ -242,7 +309,7 @@ vec3 valley(vec3 dir,float lit){
   if(path<5.)crop=vec3(.23,.237,.222)+.025*noise2(p*.8)+.42*step(4.45,path);
   float hills=smoothstep(12.,145.,P.y);
   crop=mix(crop,vec3(.088,.27,.168)*(.56+.82*fbm(p*.075)),hills);
-  return crop*(.51+lit*.91);
+  return crop*(.51+lit*.91);`}
 }
 vec3 street(float lit){
   vec2 ax=abs(mod(P.xz,48.)-24.);
@@ -259,14 +326,17 @@ vec3 street(float lit){
   bool residential=P.y<.075;
   if(d>(residential?3.65:5.85))col=vec3(.32,.34,.345)*(.84+.24*coarse);
   if(residential&&d>5.3)col=vec3(.27,.44,.14)*(.83+.41*coarse);
+  ${region?.street||''}
   col*=.72+lit*.63;
-  float lane=abs(d-1.58);
-  float side=ax.x<ax.y?P.x:P.z;
-  float direction=sign(mod(side,48.)-24.);
-  float position=mod(axis-time*12.*direction+floor(side/48.)*13.,33.);
-  if(lane<.91&&position<3.8&&firePath(P.xz)>waveRadius()){
-    col=position<.58?(direction<0.?vec3(1.,.26,.05):vec3(1.,.97,.81)):vec3(.22,.24,.26);
-  }
+  #ifdef DISTANT_TRAFFIC
+    float lane=abs(d-1.58);
+    float side=ax.x<ax.y?P.x:P.z;
+    float direction=sign(mod(side,48.)-24.);
+    float position=mod(axis-time*12.*direction+floor(side/48.)*13.,33.);
+    if(lane<.91&&position<3.8&&firePath(P.xz)>waveRadius()){
+      col=position<.58?(direction<0.?vec3(1.,.26,.05):vec3(1.,.97,.81)):vec3(.22,.24,.26);
+    }
+  #endif
   if(blast>0.){
     float delta=firePath(P.xz)-waveRadius();
     col*=.6+.4*smoothstep(-20.,5.,delta);
@@ -286,6 +356,14 @@ void main(){
     if(shore(P.xz)<2.)discard;
     col=street(lit);
   }
+  else if(kind==26.){
+    float grainy=noise2(vec2(P.x+P.z,P.y)*.42);
+    vec3 charred=vec3(.074,.064,.061)*(.65+lit)+grainy*.042;
+    float glow=sin(.65*P.y+6.28*mat.y+time*5.)*.5+.5;
+    float hot=smoothstep(.48,.83,grainy+.21*glow);
+    col=charred+vec3(.86,.21,.028)*mat.z*(.08+hot*(.38+.39*glow));
+  }
+  ${region?.materials||''}
   else if(kind==12.){
     col=mix(vec3(.43,.125,.058),vec3(.87,.38,.18),mat.z)*(.68+lit*.74);
     if(mat.z<.2)col=vec3(.136,.22,.29)*(.8+.59*lit);
@@ -309,6 +387,7 @@ void main(){
     col=facade(dir,lit);
     col*=.66+.34*height;
   }
+  ${region?.grade||''}
   if(age>0.){
     float r=hash(floor(P.xz*1.4));
     vec3 rubble=vec3(.06,.055,.06)+r*.094;
@@ -320,11 +399,12 @@ void main(){
       float burned=(1.-smoothstep(190.,525.,length(P.xz)))*smoothstep(.0,54.,waveRadius()-firePath(P.xz));
       col=mix(col,vec3(.135,.102,.081)+.082*noise2(P.xz*.13),burned);
     }
-    col+=vec3(1.,.37,.045)*flashAt(P)*(1.31-.57*streetShot);
+    ${region?.breaker?.bank?'if(kind<23.&&shore(P.xz)>0.)':region?.ocean||region?.frozen?'if(shore(P.xz)>0.)':''}col+=vec3(1.,.37,.045)*flashAt(P)*(1.31-.57*streetShot);
     float delta=length(P.xz)-frontRadius;
     float stress=exp(-abs(delta)*.14)+.35*exp(-abs(delta+22.)*.18);
     col+=vec3(.56,.75,.86)*stress*(1.-.78*streetShot)*(1.-smoothstep(5.86,7.45,blast));
   }
+  ${region?.groundFinish||''}
   float fog=1.-exp(-max(0.,dist-230.)*.00094);
   fog*=1.-.72*smoothstep(.8,4.5,blast)*(1.-smoothstep(600.,1020.,length(P.xz)));
   if(kind==8.)fog*=.78;
@@ -364,6 +444,19 @@ void main(){
   float n=fbm(p+.62*fbm(p*2.17));
   float body=(1.-r)*1.5+n-.63;
   float alpha=smoothstep(.025,.44,body);
+  ${region?.puffMaterial||''}
+  if(info.z==5.){
+    vec3 soil=mix(vec3(.082,.058,.047),vec3(.61,.46,.335),clamp(n+.27*q.y,0.,1.));
+    soil+=vec3(.48,.18,.042)*exp(-6.*age);
+    color=vec4(soil,.57*alpha*smoothstep(0.,.08,age)*(1.-smoothstep(.22,1.,age)));
+    return;
+  }
+  if(info.z==4.){
+    vec3 powder=mix(vec3(.24,.21,.19),vec3(.79,.74,.67),clamp(n+.29*q.y,0.,1.));
+    powder+=vec3(.31,.135,.04)*exp(-4.*age);
+    color=vec4(powder,.42*alpha*smoothstep(0.,.12,age)*(1.-smoothstep(.18,1.,age)));
+    return;
+  }
   float hot=1.4-age*1.94-r*.41+(n-.5)*1.52;
   vec3 smoke=mix(vec3(.045,.043,.057),vec3(.34,.31,.30),n+.22*q.y);
   if(info.z==1.){
@@ -392,6 +485,27 @@ void main(){
   int j=gl_VertexID%6;
   int f=gl_VertexID/6;
   vec3 p=vec3(j==1||j==2||j==4?1.:-1.,j==2||j==4||j==5?1.:-1.,f<3?1.:-1.);
+  if(streetShot==1.){
+    // Taper the small debris seen from the street. Glass rotates faster
+    // than masonry, with a brief reflection when a face catches the light.
+    const int corners[12]=int[12](0,1,2,0,3,1,1,3,2,2,3,0);
+    int index=corners[gl_VertexID];
+    float grit=hash(origin.xz);
+    bool glass=params.y<0.;
+    p=index==0?vec3(-1.,0.,-.42):index==1?vec3(.74,0.,-.51):
+      index==2?vec3(.26,0.,.66+grit):vec3(.1,glass?.17:1.15,.28);
+    p.xy=spin*p.xy;
+    p.yz=spin*p.yz;
+    float glint=pow(abs(cos(a+float(gl_VertexID/3))),22.);
+    if(glass)shade=mix(vec3(.11,.15,.19),vec3(.81,.96,1.),.14+.27*grit+glint);
+    else if(params.y<.55){
+      shade=vec3(1.,.57,.19)*(.24+exp(-2.75*t));
+      p+=velocity*p.x*.022;
+    }else shade=mix(vec3(.11,.083,.067),vec3(.46,.39,.31),grit);
+    float size=params.y*(glass?.59:.81)*smoothstep(1.,20.,dot(center-eye,front));
+    gl_Position=project(center+p*size);
+    return;
+  }
   if(f%3==1)p=p.yzx;
   if(f%3==2)p=p.zxy;
   if(params.y<0.)p*=vec3(1.,.16,.72);
@@ -411,6 +525,7 @@ void main(){
 // flattens into a vault above the rooftops. The base rolls over the ground.
 const waveVertex=sharedGL+`
 uniform float crownStart;
+uniform vec2 waveProfile;
 out vec3 point;
 out vec3 waveNormal;
 void main(){
@@ -424,12 +539,14 @@ void main(){
   float h=max(0.,point.y-crownStart);
   float taper=exp(-h/46.);
   point.y-=.49*(h-46.*(1.-taper));
-  waveNormal=radial/vec3(1.,.51+.49*taper,1.);
+  point.y*=waveProfile.x;
+  waveNormal=radial/vec3(1.,(.51+.49*taper)*waveProfile.x,1.);
   gl_Position=project(point);
 }`;
 const waveFragment=sharedGL+`
 uniform sampler2D sceneCopy;
-uniform float motion;
+uniform vec2 waveProfile;
+uniform float motion,outgoing,followup;
 in vec3 point;
 in vec3 waveNormal;
 out vec4 color;
@@ -438,11 +555,11 @@ void main(){
   vec3 normal=normalize(waveNormal);
   vec3 toward=normalize(eye-point);
   float facing=dot(toward,normal);
-  float low=1.-smoothstep(4.,73.,point.y);
-  if(facing<=0.&&low<.01)discard;
-  float fade=smoothstep(.08,.49,blast)*(1.-smoothstep(5.86,7.45,blast));
-  float distant=smoothstep(405.,535.,frontRadius);
-  vec2 noiseUV=vec2(dot(point.xz,vec2(.039,.027)),point.y*.062-blast*1.64);
+  float low=1.-smoothstep(4.,73.,point.y/waveProfile.x);
+  if(facing<=0.&&low<.01&&outgoing<.5)discard;
+  float fade=smoothstep(.08,.49,blast)*(1.-smoothstep(${region?.waveFade?.join(',')||'5.86,7.45'},blast));
+  float distant=smoothstep(405.,535.,frontRadius/${(region?.shockScale??1).toFixed(8)});
+  vec2 noiseUV=vec2(dot(point.xz,vec2(.039,.027)),point.y*.062-blast*1.64)+followup*13.6;
   float mist=fbm(noiseUV+fbm(noiseUV*.55));
   float ripple=mist-.5;
   float edge=exp(-abs(facing)*7.2);
@@ -450,11 +567,16 @@ void main(){
   veil*=1.-.61*distant;
   float ground=low*clamp(.38+mist*.83+.21*sin(point.y*.34+mist*8.),0.,1.);
   float alpha=(veil+ground)*(1.-.75*streetShot)*fade;
-  if(facing<=0.)alpha*=.57;
+  if(outgoing>.5){
+    // Looking out from inside the shell as it passes the riverbank.
+    alpha=fade*(.075+.21*mist+.33*edge+.63*ground);
+  }else if(facing<=0.)alpha*=.57;
   vec2 uv=gl_FragCoord.xy/vec2(textureSize(sceneCopy,0));
   vec2 bend=vec2(dot(normal,right),dot(normal,up))+.4*ripple;
   vec3 scene=texture(sceneCopy,uv+bend*lens*.014*motion).rgb;
   vec3 fog=mix(vec3(.55,.67,.73),vec3(1.,.95,.84),mist);
+  fog=mix(fog,vec3(1.,.62,.29),.42*followup);
+  alpha*=waveProfile.y*(1.+.31*followup);
   vec3 col=mix(scene,fog,.42+.4*mist)+vec3(.36,.47,.59)*edge;
   color=vec4(col,clamp(alpha,0.,.92));
 }`;
@@ -595,6 +717,7 @@ void main(){
     float n=billow(q);
     float rough=(n-.5)*1.44;
     float density=smoothstep(.0,.37,shape+rough)*smoothstep(.12,.57,n);
+    ${region?.cloudLift||''}
     if(density<.003)continue;
     if(alpha==0.)frontDepth=dist-stepSize;
     float shadeNoise=n-billow(q+sunward*.39);
@@ -648,6 +771,7 @@ void main(){
   vec3 scene=texture(sceneCopy,uv+bend).rgb;
   vec3 dust=mix(vec3(.36,.28,.23),vec3(.95,.79,.61),cloud);
   float wake=smoothstep(-.05,.38,-trail)*(1.-smoothstep(14.,158.,-gap));
+  ${region?.shockDust?'wake*=smoothstep(0.,22.,-gap);':''}
   float density=clamp((cloud-.26)*1.16+.23*(.58-uv.y),.0,.66);
   scene=mix(scene,dust,wake*density*strength);
   scene+=vec3(.86,.94,1.)*strength*(crest*.29+surge*(.055+grains*.075)+hit*.045);
@@ -674,17 +798,21 @@ void main(){
   vec2 dir=vec2(cos(a),sin(a));
   vec2 xy=dir*radius+vec2(sin(id+blast*3.),cos(id+blast*4.))*4.;
   vec2 unit=normalize(xy);
-  float width=.115+.46*pow(seed,4.);
-  float trail=min(11.,width+length(xy)*2.1/z);
+  // Keep the city readable when the opening camera crosses the shell.
+  float fine=1.-step(.01,streetShot);
+  float width=(.115+.46*pow(seed,4.))*(1.-.52*fine);
+  float trail=min(11.,width+length(xy)*(2.1-1.1*fine)/z);
   int j=gl_VertexID;
   q=vec2(j==1||j==2||j==4?1.:-1.,j==2||j==4||j==5?1.:-1.);
   vec2 corner=unit*trail*q.x+vec2(-unit.y,unit.x)*width*q.y;
   gl_Position=vec4((xy+corner)*lens,z*1.00024-1.,z);
   float hot=hash(vec2(id,14.));
   vec3 col=mix(vec3(.12,.074,.053),vec3(1.,.88,.63),step(.52,hot));
+  col=mix(col,vec3(.49,.38,.29),fine*(1.-step(.52,hot)));
   if(hot>.9)col=vec3(1.,.49,.11);
   float alpha=smoothstep(1.,30.,z)*(1.-smoothstep(110.,325.,z))*(1.-smoothstep(75.,146.,gap));
-  pigment=vec4(col,alpha*(.61+.3*seed)*(1.-.46*streetShot));
+  ${region?.shockDust?'alpha*=smoothstep(0.,22.,-gap);':''}
+  pigment=vec4(col,alpha*(.61+.3*seed)*(1.-.46*streetShot-.43*fine));
 }`;
 const dustFragment=`#version 300 es
 precision highp float;

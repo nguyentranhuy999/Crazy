@@ -4,6 +4,7 @@ const wakeFade=.15;
 
 // Keep the flash and the end of the streak on the same face of the tower.
 function towerContact(front){
+  if(region?.contact)return region.contact;
   const face=min(14/max(.001,abs(front[0])),13/max(.001,abs(front[2])),40/max(.001,-front[1]));
   return front.map((v,i)=>(i===1?53:0)-v*face);
 }
@@ -15,14 +16,17 @@ uniform float head;
 out vec2 uv;
 void main(){
   float side=float(gl_VertexID%2)*2.-1.;
-  float y=gl_VertexID<2?head-.05:1.;
+  vec4 aim=project(contact);
+  float endY=aim.y/aim.w;
+  float tip=mix(endY,1.,head);
+  float y=gl_VertexID<2?tip-.05:1.;
   // Convert screen height to altitude along the vertical through the flash.
   // This keeps the transit time fixed at any zoom and preserves roof occlusion.
-  float height=y*dot(contact-eye,front)/(lens.y*up.y-y*front.y);
+  float height=(y-endY)*aim.w/(lens.y*up.y-y*front.y);
   vec4 clip=project(contact+vec3(0.,height,0.));
   gl_Position=clip/clip.w;
   gl_Position.x+=side*.082*lens.x/lens.y;
-  uv=vec2(side,y-head);
+  uv=vec2(side,y-tip);
 }`,sharedGL+`
 in vec2 uv;
 uniform float opacity;

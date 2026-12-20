@@ -4,7 +4,7 @@
 function makeCityView(){
   const {data,layout}=buildCity();
   const cityMesh=mesh(data,layout);
-  const surface=compile(cityVertex,cityFragment);
+  const surface=compile(cityVertex,cityFragment.replace('#version 300 es','#version 300 es\n#define DISTANT_TRAFFIC'));
   const shadow=compile(cityVertex,'#version 300 es\nprecision highp float;void main(){}');
   const {depthTarget,shadowSize}=createCityShadow(gl,2);
   function drawScene(){

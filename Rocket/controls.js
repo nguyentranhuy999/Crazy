@@ -132,5 +132,10 @@ function frame(ms){
   requestAnimationFrame(frame);
 }
 window.addEventListener('resize',render);
+// Match Skibidi's preload. Playback still resumes from the user's gesture.
+try{
+  prepareAudio();
+  if(audio?.state==='running')audio.suspend().catch(console.warn);
+}catch(error){console.warn(error)}
 reset();
 requestAnimationFrame(frame);

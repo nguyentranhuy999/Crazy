@@ -1,5 +1,6 @@
 'use strict';
 let muted=false,audio,master,impactBuffer,surfBuffer,descentBuffer;
+let finaleBuffer,cabinBuffer,carBuffer;
 const playingClips=new Set();
 
 // Prepare short stereo events once, without consuming the city's random seed.
@@ -32,6 +33,15 @@ function soundLayers(context,duration,seed){
     }
   }
   return {buffer,rate,left,right,noise,layer};
+}
+function buildCarBurst(context){
+  const {buffer,layer,noise}=soundLayers(context,.74,9572);
+  layer(0,.001,.026,380,6500,.74,0);
+  layer(.006,.004,.094,65,470,.96,0);
+  layer(.023,.012,.13,38,136,.64,0);
+  for(let i=0;i<15;i++)
+    layer(.047+.24*abs(noise()),.001,.012,1900,9600,.095,noise()*.62);
+  return buffer;
 }
 function buildImpact(context){
   const {buffer,rate,left,right,noise,layer}=soundLayers(context,5.6,43102);
@@ -115,7 +125,8 @@ function buildCollapse(context,index){
 
 // Follow the same block delays as the vertex shader. In the wide shot,
 // let the largest building in each short interval carry its neighbourhood.
-const streetBlocks=blocks.filter(b=>b.x>=288&&b.x<=480&&b.z>=-48&&b.z<=0);
+const streetBlocks=blocks.filter(b=>region?.streetView?onAvenue(b.x,b.z):
+  b.x>=288&&b.x<=480&&b.z>=-48&&b.z<=0);
 const collapseDistricts=new Map();
 for(const b of blocks){
   if(b.delay<streetEnd-1.25||streetBlocks.includes(b))continue;
@@ -123,31 +134,68 @@ for(const b of blocks){
   if(!collapseDistricts.has(key)||collapseDistricts.get(key).h<b.h)collapseDistricts.set(key,b);
 }
 const collapseBuffers=[],activeCollapses=new Map(),heard=new Set();
+const debrisLag=.055;
+const collapseCues=region?.collapseCues && {
+  [DISTANT]:region.collapseCues(blocks,true),
+  [PANORAMA]:region.collapseCues(blocks,false)
+};
+// Ease the remaining rumble and debris down inside the extended shot.
+// Derive the envelope from the playhead so resuming mid-fade works too.
+function setShotLevel(gain,volume){
+  const fade=frame===PANORAMA ? region?.wide?.audioFade :
+    (frame===FIRE||frame===DISTANT) ? .36 : 0;
+  if(!fade){
+    gain.value=volume;
+    return;
+  }
+  const left=max(0,min(chapters[frame]?.at??duration,window.retaliation?.start??Infinity)-playhead);
+  const at=audio.currentTime;
+  gain.setValueAtTime(volume*min(1,left/fade),at);
+  if(left>fade)gain.setValueAtTime(volume,at+left-fade);
+  gain.linearRampToValueAtTime(0,at+left);
+}
+function fadeOut(gain,at,fade){
+  const current=gain.value;
+  gain.cancelScheduledValues(at);
+  gain.setValueAtTime(current,at);
+  gain.linearRampToValueAtTime(0,at+fade);
+}
 function stopCollapses(fade=0){
   for(const [source,level] of activeCollapses){
-    if(fade){
-      level.gain.setValueAtTime(level.gain.value,audio.currentTime);
-      level.gain.linearRampToValueAtTime(0,audio.currentTime+fade);
-    }
-    source.stop(audio.currentTime+fade);
+    const at=audio.currentTime;
+    if(fade)fadeOut(level.gain,at,fade);
+    source.stop(at+fade);
   }
   activeCollapses.clear();
   heard.clear();
 }
 function playCollapses(){
-  if(!audio||muted||frame===FIRE||frame===LAKE||arrival===null)return;
+  if(!audio||muted||frame===FIRE||frame===LAKE)return;
+  const cues=collapseCues?.[frame];
+  if(!cues&&arrival===null)return;
   const street=frame===DISTANT;
   const {eye,right}=camera;
-  const time=realTime(elapsed);
-  for(const b of street?streetBlocks:collapseDistricts.values()){
-    if(heard.has(b)||elapsed<b.delay)continue;
+  const speedScale=cues?chapters[frame-1].speed:1;
+  const time=cues?elapsed/speedScale:realTime(elapsed);
+  for(const entry of cues??(street?streetBlocks:collapseDistricts.values())){
+    const b=cues?entry.block:entry;
+    if(heard.has(b)||(!cues&&elapsed<b.delay))continue;
+    // Factory reports follow local flashes on this shot's clock. Only the
+    // main impacts wait for the two pressure fronts to reach the listener.
+    let at;
+    if(cues){
+      at=b.delay/speedScale+entry.lag;
+      if(at>time+.12)continue;
+    }
     const dx=b.x-eye[0],dy=b.h*.45-eye[1],dz=b.z-eye[2];
     const range=hypot(dx,dy,dz);
-    // The street listener hears the front first. Compress long propagation
-    // times for the panoramic cut so distant collapses fit within the shot.
-    const travel=street?range/165:1.45*range/(range+240);
-    const at=max(realTime(arrival)+.055,realTime(b.delay)+travel+.04);
-    if(at-time>.06)continue;
+    if(!cues){
+      // Compress long propagation times for the panoramic cut so distant
+      // collapses fit within the shot.
+      const travel=street?range/165:1.45*range/(range+240);
+      at=max(realTime(arrival)+debrisLag,realTime(b.delay)+travel+.04);
+      if(at-time>.06)continue;
+    }
     heard.add(b);
     const speed=clamp(1.13-b.h*.0045+.07*sin(b.x+b.z),.67,1.2)*(street?1:.84);
     const offset=max(0,time-at)*speed;
@@ -156,12 +204,12 @@ function playCollapses(){
     if(offset>=source.buffer.duration)continue;
     source.playbackRate.value=speed;
     const filter=audio.createBiquadFilter();
-    filter.frequency.value=street?8200/(1+range/175):2000/(1+range/750);
+    filter.frequency.value=cues?entry.cutoff:b.sand?850:street?8200/(1+range/175):2000/(1+range/750);
     const pan=audio.createStereoPanner();
     pan.pan.value=clamp((dx*right[0]+dy*right[1]+dz*right[2])*1.65/range,-.86,.86);
     const level=audio.createGain();
     const mass=.55+.45*clamp(b.h/60);
-    level.gain.value=mass*(street?.54/(1+range/185):.39/(1+range/1150));
+    setShotLevel(level.gain,cues?entry.volume:mass*(street?.54/(1+range/185):.39/(1+range/1150)));
     source.connect(filter).connect(pan).connect(level).connect(master);
     source.onended=()=>activeCollapses.delete(source);
     activeCollapses.set(source,level);
@@ -169,18 +217,20 @@ function playCollapses(){
   }
 }
 function buildSurf(context){
-  const length=streetEnd-lakeStart+.48;
+  // Synthesize on the playback clock so the splash keeps its pitch.
+  const length=(lakeEnd-lakeStart)/replaySpeed+.48;
   const {buffer,left,right,rate,layer}=soundLayers(context,length,6329);
   for(const side of [-1,1]){
     layer(0,.19,1.3,130,1760,.12,side*.72);
     layer(1.12,1.2,2.1,70,940,.77,side*.55);
     layer(1.85,1.03,2.2,730,4800,.38,side*.83);
-    layer(splashTime-lakeStart,.076,.17,48,620,.95,side*.28);
+    layer((splashTime-lakeStart)/replaySpeed,.076,.17,48,620,.95,side*.28);
   }
+  region?.surfSounds?.(layer,lakeStart);
   for(const ch of [left,right]){
     for(let i=0;i<ch.length;i++){
       const t=i/rate;
-      const rise=clamp((t-1.38)/2.37);
+      const rise=clamp((t-1.38)/(region?.ocean?1.14:2.37));
       ch[i]=Math.tanh(ch[i])*(.16+.53*rise*rise)*clamp((length-t)/.63);
     }
   }
@@ -216,7 +266,10 @@ function buildDescent(context){
   }
   return buffer;
 }
-function prepareCityAudio(sharedContext){
+function prepareCityAudio(){
+  if(!audio)finishSteps(cityAudioSteps());
+}
+function* cityAudioSteps(sharedContext,sharedSounds={collapses:[]}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(muted||!Audio)return;
   if(!audio){
@@ -224,34 +277,68 @@ function prepareCityAudio(sharedContext){
     master=audio.createGain();
     master.gain.value=.74;
     master.connect(audio.destination);
-    impactBuffer=buildImpact(audio);
-    surfBuffer=buildSurf(audio);
-    descentBuffer=buildDescent(audio);
-    for(let i=0;i<5;i++)collapseBuffers.push(buildCollapse(audio,i));
+    // Only the region-specific clips need synthesizing again between cities.
+    impactBuffer=sharedSounds.impact??=buildImpact(audio);
+    carBuffer=sharedSounds.car??=buildCarBurst(audio);
+    yield;
+    descentBuffer=sharedSounds.descent??=buildDescent(audio);
+    for(let i=0;i<5;i++){
+      collapseBuffers.push(sharedSounds.collapses[i]??=buildCollapse(audio,i));
+      yield;
+    }
+    const waterAudio=region?.waterAudio??region?.iceAudio??buildSurf;
+    const surf=waterAudio(audio);
+    surfBuffer=surf.next?(yield* surf):surf;
+    yield;
+    if(region?.finale){
+      finaleBuffer=region.finale.sound(audio);
+      yield;
+    }
+    const bursts=region?.prepareBurstAudio?.(audio);
+    if(bursts?.next)yield* bursts;
   }
 }
 function stopAudio(fade=0){
   stopCollapses(fade);
   for(const {source,gain} of playingClips){
     const at=audio.currentTime;
-    if(fade){
-      gain.gain.setValueAtTime(gain.gain.value,at);
-      gain.gain.linearRampToValueAtTime(0,at+fade);
-    }
+    if(fade)fadeOut(gain.gain,at,fade);
     source.stop(at+fade);
   }
   playingClips.clear();
 }
-function playClip(buffer,offset,volume){
+function playClip(buffer,offset,volume,fadeWithShot=true){
   if(offset>=buffer.duration)return;
   const source=audio.createBufferSource(),gain=audio.createGain();
   source.buffer=buffer;
-  gain.gain.value=volume;
+  if(fadeWithShot)setShotLevel(gain.gain,volume);
+  else gain.gain.value=volume;
   source.connect(gain).connect(master);
   const clip={source,gain};
   playingClips.add(clip);
   source.onended=()=>playingClips.delete(clip);
   source.start(audio.currentTime+max(0,-offset),max(0,offset));
+}
+// Only the nearby cars on the visible avenue need distinct reports.
+// Coalesce simultaneous hits, and let stopAudio cancel them on a seek.
+function playCarBursts(hit,speed){
+  const {eye}=camera;
+  const reports=new Map();
+  // Let the pressure front reach the microphone before the debris.
+  // Forge City's local explosions have their own timing.
+  const firstReport=region?.repeatShock?0:hit/speed+debrisLag;
+  for(const car of traffic.cars){
+    if(!car.first||car.vertical||abs(car.line-eye[2])>4)continue;
+    const distance=eye[0]-(car.first.x-car.first.dx);
+    if(distance<15||distance>165)continue;
+    const arrival=car.hit/speed+hypot(distance,12)/165;
+    // Group early reports into one quieter layer under the main impact.
+    const at=max(firstReport,arrival);
+    const slot=floor(at/.13),volume=(arrival<firstReport ? .18 : .38)/(1+distance/72);
+    if((reports.get(slot)?.volume??0)<volume)reports.set(slot,{at,volume});
+  }
+  for(const {at,volume} of reports.values())
+    playClip(carBuffer,elapsed/speed-at,volume);
 }
 function syncAudio(){
   stopAudio(.012);
@@ -259,12 +346,34 @@ function syncAudio(){
   prepareCityAudio();
   if(!audio)return;
   audio.resume();
-  const {hit,speed}=chapters[frame-1];
+  if(window.retaliation?.active)return window.retaliation.sound();
+  const {hit,speed,from,seconds}=chapters[frame-1];
+  if(frame===FINALE)return playClip(finaleBuffer,elapsed-endTime,1);
+  if(frame===PANORAMA&&hit>=from+seconds*speed){
+    // Only distant rumble and local collapses are audible before the cut.
+    playClip(impactBuffer,.72+(elapsed-from)/speed,.42);
+    playCollapses();
+    return;
+  }
+  if(frame===APPROACH){
+    cabinBuffer??=region.approach.sound(audio,hit);
+    playClip(cabinBuffer,elapsed-region.approach.start,1);
+    if(Number.isFinite(hit))playClip(impactBuffer,elapsed-hit,.69);
+    playCollapses();
+    return;
+  }
   if(frame===FIRE)playClip(descentBuffer,playhead,.89);
+  if(frame===DISTANT&&!region?.streetView)playCarBursts(hit,speed);
   // Both the surf and the receding rumble can carry into the panorama.
-  if(frame>=LAKE)playClip(surfBuffer,elapsed-lakeStart,1);
+  if(frame>=LAKE&&!(frame===PANORAMA&&(region?.repeatShock||region?.waterAudio))){
+    // The wide shot revisits an earlier time. Do not replay the water
+    // impact or the crevasse landing when the blast clock rewinds.
+    const surfTime=frame===PANORAMA&&(region?.breaker||region?.iceAudio)?lakeEnd+(elapsed-streetEnd):elapsed;
+    playClip(surfBuffer,(surfTime-lakeStart)/replaySpeed,1);
+  }
   const level=frame===FIRE?clamp(306/initialView.distance,.68,1.15):frame===DISTANT?.72:.61;
   const offset=frame===FIRE?playhead-descentTime-hit/speed:(elapsed-hit)/speed;
   playClip(impactBuffer,offset,level);
+  region?.playBursts?.(audio,offset);
   playCollapses();
 }
