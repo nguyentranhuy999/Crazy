@@ -117,7 +117,7 @@ window.cityRegion={
     ${snowSurface}`,
   street:`if(d>3.5)col=mix(col,vec3(.85,.93,1.),smoothstep(3.5,5.,d));
     else col+=vec3(.1,.16,.22)*coarse;`,
-  vertex:winter.vertex+`
+  vertex:winter.vertex+streetPineMotion+`
     if(meta.x==34.||meta.x==35.||meta.x==37.){
       vec3 pivot=section.xyz;
       float radius=-section.w;
@@ -277,6 +277,7 @@ window.cityRegion={
     // Flank the fissure, leaving the centre of the ice shot unobstructed.
     igloo(tools,-286,-46,5.4,-1.02);
     igloo(tools,-275,4,6.2,-2.38);
+    buildStreetPines(tools);
   },
   weather(){
     if(frame===LAKE&&elapsed>=screenOff){
@@ -285,6 +286,7 @@ window.cityRegion={
       return;
     }
     if(phase==='idle'||elapsed<christmasTree.hit)christmasLights();
+    streetLights();
     const t=this.finale.clock();
     if(frame===FINALE&&t>bankStrike-.91&&t<bankStrike+1.65)bankGust();
     if(orbitShot()&&t>=0&&t<snowGrid.seconds)spindrift(t);

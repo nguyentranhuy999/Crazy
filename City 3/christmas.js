@@ -57,20 +57,83 @@ function buildChristmasTree({beginBlock,cylinder,quad,beam},x,z){
     }
   }
 
-  // A double-sided, faceted star with one point upright.
-  const vertex=(a,r,d)=>[x+.924*r*sin(a)-.382*d,star+r*cos(a),z+.382*r*sin(a)+.924*d];
+  treeStar(quad,x,star,z,7.25,.392);
+}
+
+// A double-sided, faceted star with one point upright.
+function treeStar(quad,x,y,z,size,yaw){
+  const u=cos(yaw),v=sin(yaw);
+  const vertex=(a,r,d)=>[x+size*(u*r*sin(a)-v*d),y+size*r*cos(a),z+size*(v*r*sin(a)+u*d)];
   for(let j=0;j<10;j++){
     const a=j*PI/5,b=(j+1)*PI/5;
     for(const side of [-1,1]){
-      const middle=vertex(0,0,side*2);
-      quad([vertex(a,j%2?3.05:7.25,0),vertex(b,j%2?7.25:3.05,0),middle,middle],
-        [-.382*side,0,.924*side],1,1,33,j%2);
+      const middle=vertex(0,0,side*.28);
+      quad([vertex(a,j%2?.42:1,0),vertex(b,j%2?1:.42,0),middle,middle],
+        [-v*side,0,u*side],1,1,33,j%2);
     }
   }
 }
 
+// Street corners, the fjord shelters, the west bank and the southern edge.
+// Keep the smaller trees in the city mesh without adding fires or glass.
+const streetPines=[
+  [-65,102,15],[-18,114,16],
+  [443,-18,13],[403,-30,12],
+  [-278,-38,7.5],[-494,-81,12],
+  [65,306,18],[-38,391,17]
+];
+function pineHit(x,z,h){
+  // The panorama follows the advancing ground front along the south road.
+  return z>240?groundHitTime(x,hypot(x,z)):shockTime(hypot(x,z,53-h*.5),10);
+}
+function buildStreetPines({quad,fragment,resetLot}){
+  resetLot();
+  for(const [x,z,h] of streetPines){
+    const lot=[x,z,pineHit(x,z,h)];
+    fragment(x,0,z,-21);
+    const face=(points,n,w,d,kind,tint)=>quad(points,n,w,d,kind,tint,lot);
+    const ring=(a,r,y)=>[x+h*r*cos(a),h*y,z+h*r*sin(a)];
+    const step=tau/16;
+    for(let i=0;i<16;i++){
+      const a=i*step,b=a+step,m=a+step*.5;
+      const normal=[cos(m),0,sin(m)];
+      face([ring(a,.035,0),ring(b,.035,0),ring(b,.035,.26),ring(a,.035,.26)],normal,1,1,17,1);
+      for(let j=0;j<5;j++){
+        const y=.16+j*.153,r=.296-j*.045;
+        const tip=t=>ring(t,r*(.94+.07*cos(8*t)),y-.026*cos(8*t));
+        const ridge=t=>ring(t,r*.63,y+.089+.013*sin(4*t+j));
+        const top=[x,h*(y+.34-.024*j),z];
+        const slope=[.79*cos(m),.61,.79*sin(m)];
+        face([tip(a),tip(b),ridge(b),ridge(a)],slope,1,1,31,1);
+        face([ridge(a),ridge(b),top,top],slope,1,1,31,0);
+        face([tip(b),tip(a),[x,h*y,z],[x,h*y,z]],[0,-1,0],1,1,31,3);
+        // A scalloped ribbon of lights follows the snowy boughs.
+        const cord=(t,dy)=>ring(t,r*.92,y+.032+.022*cos(4*t+j)+dy);
+        face([cord(a,0),cord(b,0),cord(b,.018),cord(a,.018)],normal,1,1,38,(i+j)%4);
+      }
+    }
+    treeStar(face,x,h*1.016,z,h*.091,abs(x)>200?PI*.5:.24);
+  }
+  resetLot();
+}
+
+const streetPineMotion=`
+    if(section.w==-21.&&age>0.){
+      vec2 away=normalize(section.xz);
+      float fall=1.48*smoothstep(0.,.68,age);
+      vec3 local=P-section.xyz;
+      float along=dot(local.xz,away);
+      P.xz+=away*(along*(cos(fall)-1.)+local.y*sin(fall));
+      P.y=max(.1,local.y*cos(fall)-along*sin(fall));
+      if(meta.x==38.||meta.x==33.)mat.x=17.;
+      age=0.;
+    }`;
+
 const christmasMaterials=`
-    else if(kind==31.){
+    else if(kind==38.){
+      vec3 bulb=mat.z==1.?vec3(1.,.035,.014):mat.z==3.?vec3(.18,.74,1.):vec3(1.,.61,.055);
+      col=bulb*(1.15+.23*sin(time*3.+mat.z*2.))+.46*(1.-smoothstep(.04,.29,abs(uv.x-.5)));
+    }else if(kind==31.){
       float needles=fbm(P.xz*.82+P.y*.47);
       float frost=mat.z==1.?smoothstep(.36,.68,needles+.18*uv.y):0.;
       vec3 pine=mix(vec3(.012,.068,.069),vec3(.044,.29,.17),needles);
@@ -84,7 +147,43 @@ const christmasMaterials=`
       col+=vec3(.15,.11,.04)*sin(2.8*time);
     }`;
 
-// One instanced pass for all the twinkling bulbs and the star's halo.
+const bulbFragment=`
+  in vec2 q;flat in vec3 air;out vec4 color;
+  void main(){
+    float d=length(q);
+    if(d>1.)discard;
+    vec3 tint=air.y==1.?vec3(1.,.16,.07):air.y==3.?vec3(.29,.79,1.):vec3(1.,.74,.21);
+    float core=1.-smoothstep(.095,.28,d);
+    float glow=pow(1.-d,2.);
+    color=vec4(mix(tint,vec3(1.,.98,.78),core*.75),
+      air.x*(air.z>.5 ? .52*glow : min(1.,core+.72*glow)));
+  }`;
+
+// One string per tier. Keep the bulbs legible as the wide camera retreats.
+const streetLights=weatherLayer(billboardGL+`
+  uniform vec4 pines[${streetPines.length}];
+  uniform bool bankShot;
+  uniform float finaleTime;
+  void main(){
+    int id=gl_InstanceID%41;
+    vec4 tree=pines[gl_InstanceID/41];
+    float arrival=(${bankStrike})+(length(vec3(tree.xy,53.))-${bankRange})/${bankSpeed}.;
+    bool hit=bankShot&&tree.x< -420. ? finaleTime>=arrival : blast>=tree.w;
+    if(hit){gl_Position=vec4(2.,2.,2.,1.);return;}
+    bool star=id==40;
+    float tier=float(id/8),a=.785398*float(id%8);
+    float r=star?0.:(.296-.045*tier)*.94;
+    float y=star?1.016:.201+.153*tier+.022*cos(4.*a+tier);
+    vec3 p=vec3(tree.x,0.,tree.y)+tree.z*vec3(r*cos(a),y,r*sin(a));
+    float size=max(tree.z*.044,length(p-eye)*.0036);
+    q=corner();
+    air=vec3(.86+.14*sin(time*3.1+float(gl_InstanceID)*2.41),float(id%5),0.);
+    gl_Position=project(p-front*(star?.03:.012)*tree.z+(right*q.x+up*q.y)*size*(star?2.7:1.));
+  }`,bulbFragment,0,pass=>{
+    gl.uniform4fv(pass.loc['pines[0]'],streetPines.flatMap(p=>[...p,pineHit(...p)]));
+    return streetPines.length*41;
+  });
+
 const christmasLights=weatherLayer(billboardGL+`
   void main(){
     int id=gl_InstanceID;
@@ -101,14 +200,4 @@ const christmasLights=weatherLayer(billboardGL+`
     q=corner();
     air=vec3(pulse,float(id%5),star?1.:0.);
     gl_Position=project(p-front*(star?2.1:.21)+(q.x*right+q.y*up)*(star?12.:2.38));
-  }`,`
-  in vec2 q;flat in vec3 air;out vec4 color;
-  void main(){
-    float d=length(q);
-    if(d>1.)discard;
-    vec3 tint=air.y==1.?vec3(1.,.16,.07):air.y==3.?vec3(.29,.79,1.):vec3(1.,.74,.21);
-    float core=1.-smoothstep(.095,.28,d);
-    float glow=pow(1.-d,2.);
-    color=vec4(mix(tint,vec3(1.,.98,.78),core*.75),
-      air.x*(air.z>.5 ? .52*glow : min(1.,core+.72*glow)));
-  }`,christmasTree.tiers*christmasTree.lights+1);
+  }`,bulbFragment,christmasTree.tiers*christmasTree.lights+1);

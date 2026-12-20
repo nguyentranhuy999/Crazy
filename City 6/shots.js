@@ -102,8 +102,8 @@ function* waterTrack(context,forest){
     // Follow the crest's first jolt, before the wave reaches the camera
     // and before the water breaks through the dam.
     const strike=damContact(0)-start+.05;
-    layer(strike,.003,.085,115,1750,1.26,0);
-    layer(strike,.009,.31,35,196,1.95,0);
+    layer(strike,.003,.085,115,1750,2.65,0);
+    layer(strike,.009,.31,35,196,3.7,0);
     yield;
     for(const z of [-81,-14,45,82]){
       const crack=damContact(z)-start+.13+.06*noise();
