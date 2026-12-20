@@ -16,7 +16,7 @@ const credits=(()=>{
     ['Sound Design',codex],
     ['Music','Lose Control · Hedley'],
     ['Film Editing',huy+' & '+codex],
-    ['Special Thanks','Mr.Tibo for the Xmas resets']
+    ['Special Thanks','Mr.Tibo for the resets']
   ];
   // Keep reading order identical for the upward roll and static pages.
   for(const [role,name] of roles){
