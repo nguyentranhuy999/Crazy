@@ -415,7 +415,7 @@ async function startFilm(){
   render();
   try{
     filmSound.prepare();
-    if(audio?.state==='running'&&$('song').paused)audio.suspend();
+    if(audio?.state==='running')audio.suspend();
   }catch(error){console.warn('Không khởi tạo được âm thanh',error)}
   await prepareFirstCity();
 }
