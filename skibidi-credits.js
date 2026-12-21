@@ -14,7 +14,7 @@ const credits=(()=>{
     ['Lighting',codex],
     ['Shockwave Simulation',codex],
     ['Sound Design',codex],
-    ['Music','Lose Control · Hedley (Nightcore by MusicalNerd13)'],
+    ['Music','Lose Control · Hedley (Slowed versions by tsu & Giorno Giovanna)'],
     ['Film Editing',huy+' & '+codex],
     ['Special Thanks','Mr.Tibo for the resets']
   ];
