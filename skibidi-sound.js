@@ -28,7 +28,8 @@ const filmSound=(()=>{
     master.connect(output);
   }
 
-  const playlist='https://soundcloud.com/keep-calm-beerbulance/sets/hedleylose-control';
+  const track='https://soundcloud.com/tokiyou/lose-control-hedley-slowed';
+  const trackTitle='Lose Control – Hedley (Slowed, Pitched Down)';
   let enabled=music.getAttribute('aria-pressed')==='true';
   let widget,apiScript,loadTimer,hintTimer,statusTimer;
   let started=false,ready=false,playing=false,resumeOnReturn=false;
@@ -68,31 +69,28 @@ const filmSound=(()=>{
   function embed(){
     if(widget||!enabled||document.hidden)return;
     const frame=document.createElement('iframe');
-    frame.title='Playlist Lose Control – Hedley · SoundCloud';
+    frame.title=trackTitle+' · SoundCloud';
     frame.allow='autoplay';
     frame.width=180;
     frame.height=20;
     frame.src='https://w.soundcloud.com/player/?'+new URLSearchParams({
-      url:playlist,color:'#ff763d',auto_play:false,visual:false,inverse:true,
+      url:track,color:'#ff763d',auto_play:false,visual:false,inverse:true,
       show_artwork:false,show_comments:false,show_user:false,show_teaser:false,hide_related:true
     });
     dock.replaceChildren(frame);
     dock.hidden=false;
     const sc=widget=SC.Widget(frame);
     const events=SC.Widget.Events;
-    let currentIndex=0,lastIndex;
     sc.bind(events.READY,()=>{
       if(widget!==sc)return;
       clearTimeout(loadTimer);
       ready=true;
-      sc.getSounds(sounds=>{lastIndex=sounds.length-1});
       play();
     });
     sc.bind(events.PLAY,()=>{
       if(widget!==sc)return;
       if(!enabled||document.hidden){sc.pause();return}
       clearTimeout(hintTimer);
-      sc.getCurrentSoundIndex(index=>{currentIndex=index});
       playing=true;
       updateMusic();
       notify('');
@@ -102,10 +100,7 @@ const filmSound=(()=>{
     });
     sc.bind(events.FINISH,()=>{
       if(widget!==sc||!enabled||document.hidden)return;
-      // SoundCloud advances automatically between tracks. Only wrap at the end.
-      if(currentIndex!==lastIndex)return;
-      if(lastIndex>0)sc.skip(0);
-      else sc.seekTo(0);
+      sc.seekTo(0);
       play();
     });
     sc.bind(events.ERROR,()=>{if(widget===sc)fail()});
@@ -128,7 +123,7 @@ const filmSound=(()=>{
   function setMusic(on){
     enabled=on;
     music.setAttribute('aria-pressed',String(on));
-    music.title=(on?'Tắt nhạc':'Bật nhạc')+' · Lose Control – Hedley';
+    music.title=(on?'Tắt nhạc':'Bật nhạc')+' · '+trackTitle;
     notify('');
     resumeOnReturn=false;
     if(on){startMusic();return}
