@@ -288,11 +288,17 @@ function endFilm(){
   nextFrame=requestAnimationFrame(animateAftermath);
 }
 endButton.onclick=endFilm;
+// Audio is optional. A stale or blocked sound script must not stop the
+// launch, a retaliation, or the animation loop when returning to the tab.
+function resumeFilmAudio(){
+  try{filmSound.resume()}
+  catch(error){console.warn('Tiếp tục phát phim khi âm thanh gặp lỗi',error)}
+}
 $('again').onclick=async()=>{
   if(state!=='ending')return;
   state='restarting';
   cancelAnimationFrame(nextFrame);
-  filmSound.resume();
+  resumeFilmAudio();
   credits.reset();
   destroyed.clear();
   currentCity=1;
@@ -321,6 +327,7 @@ function failed(error){
   $('error').hidden=false;
   launch.hidden=false;
   endButton.hidden=true;
+  fire.onclick=handleFire;
   fire.querySelector('span').textContent='THỬ LẠI';
   fire.hidden=fire.disabled=false;
   fire.removeAttribute('aria-busy');
@@ -354,7 +361,7 @@ async function nextCity(){
   }catch(error){failed(error)}
 }
 
-fire.onclick=()=>{
+function handleFire(){
   if(fire.disabled)return;
   if(state==='retry'){
     if(pending)return nextCity();
@@ -363,7 +370,7 @@ fire.onclick=()=>{
   const early=state==='playing'&&!launch.hidden&&cityFilm.canReply;
   if(!early&&state!=='idle'&&state!=='done')return;
   cancelAnimationFrame(nextFrame);
-  filmSound.resume();
+  resumeFilmAudio();
   if(early||state==='done'){
     if(early){
       // Capture the completed panorama for the credits before switching views.
@@ -385,7 +392,7 @@ fire.onclick=()=>{
     cue=soundtrack(cutAt);
   }catch(error){console.warn('Không thể phát âm thanh tên lửa',error)}
   begin('playing',cue);
-};
+}
 
 function pauseFilm(){
   if(state==='idle'||hiddenAt!==null)return;
@@ -399,7 +406,7 @@ function resumeFilm(){
   hiddenAt=null;
   previousMs=performance.now();
   scene=null;
-  filmSound.resume();
+  resumeFilmAudio();
   if(state==='done'||state==='ending')nextFrame=requestAnimationFrame(animateAftermath);
   else if(state==='playing'||state==='reply')nextFrame=requestAnimationFrame(projectFilm);
 }
@@ -418,12 +425,18 @@ async function startFilm(){
     if(audio?.state==='running')audio.suspend();
   }catch(error){console.warn('Không khởi tạo được âm thanh',error)}
   await prepareFirstCity();
+  if(fire.dataset.queued){
+    delete fire.dataset.queued;
+    fire.querySelector('span').textContent='FIRE';
+    fire.click();
+  }
 }
 async function prepareFirstCity(){
   const first=await loadCity(1);
   cityFilm=first.film;
   cityFrame=first.frame;
   cutAt=warmup+contact-cityFilm.descentTime;
+  fire.onclick=handleFire;
   fire.disabled=false;
   autoButton.disabled=false;
   fire.removeAttribute('aria-busy');

@@ -29,7 +29,7 @@
   .reply #fire {font-size:clamp(13px,1.1vw,17px);letter-spacing:.15em}
   #fire svg {width:1.1em;fill:currentColor}
   #fire:disabled {cursor:not-allowed;color:#c5cad3;background:#474e59;border-color:#818894;box-shadow:0 0 0 4px #adb8c51f;text-shadow:none}
-  #fire[aria-busy=true] {cursor:wait}
+  #fire[aria-busy=true]:disabled {cursor:wait}
   #soundbar {position:fixed;z-index:3;top:max(16px,env(safe-area-inset-top));right:max(16px,env(safe-area-inset-right));display:flex;align-items:center;gap:8px}
   .audioControl,#soundbar>button,#end,#again {background:#0c1525bf;border:1px solid #ffffff45;box-shadow:0 3px 16px #02071933;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-radius:28px;height:44px}
   .audioControl {display:flex;align-items:center;padding-right:13px}
@@ -79,7 +79,7 @@
 <body>
 <canvas id="film" data-pixel-budget="2073600" aria-label="Hành trình của tên lửa Skibidi"></canvas>
 <div id="launch">
-  <button id="fire" type="button" disabled aria-busy="true">
+  <button id="fire" type="button" aria-busy="true">
     <svg viewBox="0 0 24 28" aria-hidden="true"><path d="M13 0c2 8-6 9-6 15-2-1-2.9-3.6-2.6-6.6C-4 18 2 26 9.8 27.5 4.5 22.7 12 19 12 15c1.6 3.7 7.3 7.3 2.6 12.5C29 23.3 24 8 13 0Z"/></svg>
     <span>FIRE</span>
   </button>
@@ -126,6 +126,15 @@
 <aside id="musicDock" aria-label="Nhạc phim trên SoundCloud" hidden></aside>
 <output id="musicStatus" role="status"></output>
 <p id="error" role="alert" hidden>Không thể phát phim 3D. Hãy bật WebGL 2 và kiểm tra các thư mục Rocket và City.</p>
+<script>
+  // Remember a tap even while the browser is still fetching the renderer.
+  document.getElementById('fire').onclick=function(){
+    this.dataset.queued='true';
+    this.disabled=true;
+    this.querySelector('span').textContent='ĐANG TẢI…';
+    if(typeof resumeFilmAudio==='function')resumeFilmAudio();
+  };
+</script>
 <script src="City%201/landscape.js"></script>
 <script src="City%201/shaders.js"></script>
 <script src="Rocket/shaders.js"></script>
@@ -133,8 +142,19 @@
 <script src="Rocket/city-view.js"></script>
 <script src="Rocket/movie.js"></script>
 <script src="Rocket/audio.js"></script>
-<script src="skibidi-sound.js"></script>
-<script src="skibidi-credits.js"></script>
-<script src="skibidi.js"></script>
+<script src="skibidi-sound.js?v=sc2"></script>
+<script src="skibidi-credits.js?v=sc2"></script>
+<script src="skibidi.js?v=sc2"></script>
+<script>
+  if(typeof startFilm!=='function'){
+    const button=document.getElementById('fire'),message=document.getElementById('error');
+    message.textContent='Không tải được trình phát phim. Hãy kiểm tra kết nối và thử lại.';
+    message.hidden=false;
+    button.removeAttribute('aria-busy');
+    button.disabled=false;
+    button.querySelector('span').textContent='THỬ LẠI';
+    button.onclick=()=>location.reload();
+  }
+</script>
 </body>
 </html>
